@@ -2,14 +2,18 @@
 
 set -o pipefail
 
+# Assegurar que les eines de Go estan al PATH
+export PATH=$PATH:$HOME/go/bin
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
+ORANGE='\033[38;5;208m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-TOTAL_STEPS=6
+TOTAL_STEPS=7
 
 function show_progress() {
     local step=$1
@@ -27,13 +31,11 @@ function check_error() {
 }
 
 # Mostrar ASCII art al iniciar el script
-cat << "EOF"
-${BLUE}
-░█▀█░▀█▀░▀█▀░█░█
-░█░█░░█░░░█░░█▀█
-░▀░▀░▀▀▀░░▀░░▀░▀
-${NC}
-EOF
+echo -e "${ORANGE}
+░█▀█░▀█▀░▀█▀░█░█░░░█▀▄░█▀▀░█▀▀░█▀█░█▀█
+░█░█░░█░░░█░░█▀█░░░█▀▄░█▀▀░█░░░█░█░█░█
+░▀░▀░▀▀▀░░▀░░▀░▀░░░▀░▀░▀▀▀░▀▀▀░▀▀▀░▀░▀
+${NC}"
 
 # --- Demanar domini ---
 read -p "Introdueix el domini (format DOMINI.TLD): " DOMAIN
@@ -53,6 +55,7 @@ mkdir -p "$BASE_DIR"
 
 # --- Fitxers (dins la carpeta) ---
 HOSTS_FILE="$BASE_DIR/hosts_${SAFE_DOMAIN}.txt"
+HOSTS_IP="$BASE_DIR/hosts_ip_${SAFE_DOMAIN}.txt"
 ENDPOINTS_RAW="$BASE_DIR/endpoints_raw_${SAFE_DOMAIN}.txt"
 ENDPOINTS_CLEAN="$BASE_DIR/endpoints_clean_${SAFE_DOMAIN}.txt"
 ENDPOINTS_BACKEND="$BASE_DIR/endpoints_${SAFE_DOMAIN}_backend.txt"
@@ -73,15 +76,23 @@ assetfinder --subs-only "$DOMAIN" \
 | anew "$HOSTS_FILE"
 check_error
 
-# --- 2. Crawling d’endpoints ---
-show_progress 2 "Fent crawling d'endpoints (Katana)..."
-katana -list "$HOSTS_FILE" -d 3 -jc -silent \
+# --- 2. Enumeració d'IPs ---
+show_progress 2 "Resolent IPs dels subdominis..."
+httpx -l "$HOSTS_FILE" -ip -silent -no-color \
+| grep -oE '[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}' \
+| sort -u | sort -n -t . -k 1,1 -k 2,2 -k 3,3 -k 4,4 \
+> "$HOSTS_IP"
+check_error
+
+# --- 3. Crawling d’endpoints ---
+show_progress 3 "Fent crawling d'endpoints (Katana)..."
+katana -list "$HOSTS_FILE" -d 3 -jc -silent -nc \
 | grep -Ev '\.(png|jpg|jpeg|css|svg|woff|ico|map)$' \
 | anew "$ENDPOINTS_RAW"
 check_error
 
-# --- 3. Normalitzar endpoints ---
-show_progress 3 "Normalitzant i classificant endpoints..."
+# --- 4. Normalitzar endpoints ---
+show_progress 4 "Normalitzant i classificant endpoints..."
 sed 's/=[^&]*/=X/g' "$ENDPOINTS_RAW" \
 | sed -E 's/[0-9]{2,}/ID/g' \
 | sort -u \
@@ -108,22 +119,22 @@ grep -Ei '\.js(\?|$)' \
 "$ENDPOINTS_CLEAN" \
 > "$ENDPOINTS_JS" || [ $? -eq 1 ]
 
-# --- 4. Endpoints backend ---
-show_progress 4 "Filtrant endpoints de backend..."
+# --- 5. Endpoints backend ---
+show_progress 5 "Filtrant endpoints de backend..."
 grep -Ei '\.(php|aspx|asp|jsp|jspx|do|action)(\?|$)' \
 "$ENDPOINTS_CLEAN" \
 > "$ENDPOINTS_BACKEND" || [ $? -eq 1 ]
 check_error
 
-# --- 5. Endpoints amb paràmetres interessants ---
-show_progress 5 "Buscant paràmetres interessants..."
+# --- 6. Endpoints amb paràmetres interessants ---
+show_progress 6 "Buscant paràmetres interessants..."
 grep -Ei '[\?&](id|file|path|url|redirect|next|return|dest)=' \
 "$ENDPOINTS_CLEAN" \
 > "$ENDPOINTS_PARAMS" || [ $? -eq 1 ]
 check_error
 
-# --- 6. Endpoints sensibles ---
-show_progress 6 "Identificant endpoints sensibles..."
+# --- 7. Endpoints sensibles ---
+show_progress 7 "Identificant endpoints sensibles..."
 grep -Ei '/(admin|login|auth|manage|panel|dashboard|backend|password)/' \
 "$ENDPOINTS_CLEAN" \
 > "$ENDPOINTS_SENSITIVE" || [ $? -eq 1 ]

@@ -2,11 +2,20 @@
 
 set -o pipefail
 
+# Assegurar que les eines de Go estan al PATH
+export PATH=$PATH:$HOME/go/bin
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
+ORANGE='\033[38;5;208m'
 BLUE='\033[0;34m'
+# tput més compatible amb terminals
+# YELLOW=$(tput setaf 3)
+# YELLOW_BOLD=$(tput bold; tput setaf 3)
+# NC=$(tput sgr0)
+
 NC='\033[0m'
 
 TOTAL_STEPS=7
@@ -27,13 +36,11 @@ function check_error() {
 }
 
 # Mostrar ASCII art
-cat << "EOF"
-${BLUE}
-░█▀█░▀█▀░▀█▀░█░█
-░█░█░░█░░░█░░█▀█
-░▀░▀░▀▀▀░░▀░░▀░▀
-${NC}
-EOF
+echo -e "${ORANGE}
+░█▀█░▀█▀░▀█▀░█░█░░░█░░░█▀▀░█▀▀░█▀█░█▀▀░█░█
+░█░█░░█░░░█░░█▀█░░░█░░░█▀▀░█░█░█▀█░█░░░░█░
+░▀░▀░▀▀▀░░▀░░▀░▀░░░▀▀▀░▀▀▀░▀▀▀░▀░▀░▀▀▀░░▀░
+${NC}"
 
 # ---------------------------------------------------------
 # Unified Passive & Legacy Recon
@@ -70,7 +77,12 @@ show_progress 1 "Obtenint URLs històriques (Wayback + GAU)..."
   waybackurls "$DOMAIN" 2>/dev/null
   gau "$DOMAIN" 2>/dev/null
 } | sort -u > "${PASSIVE_DIR}/wayback_raw.txt"
+# Validar pas anterior
 check_error
+
+if [ ! -s "${PASSIVE_DIR}/wayback_raw.txt" ]; then
+    echo -e "${YELLOW}[!] No s'han trobat URLs. Potser les eines (gau, waybackurls) no estan al PATH o no hi ha resultats.${NC}"
+fi
 
 echo "    -> $(wc -l < "${PASSIVE_DIR}/wayback_raw.txt") URLs totals (raw)"
 
@@ -80,9 +92,9 @@ echo "    -> $(wc -l < "${PASSIVE_DIR}/wayback_raw.txt") URLs totals (raw)"
 show_progress 2 "Analitzant fitxers JS (Katana)..."
 
 # Katana busca nous endpoints dins dels JS trobats a l'històric
-katana -list "${PASSIVE_DIR}/wayback_raw.txt" -js -d 2 -silent \
+katana -list "${PASSIVE_DIR}/wayback_raw.txt" -jc -d 2 -silent -nc \
 | sort -u \
-> "${PASSIVE_DIR}/js_endpoints.txt"
+> "${PASSIVE_DIR}/js_endpoints.txt" || true
 check_error
 
 echo "    -> $(wc -l < "${PASSIVE_DIR}/js_endpoints.txt") nous endpoints via JS"
@@ -131,6 +143,7 @@ backup|\.bak|\.old|\.zip|\.tar|\.gz|\.7z|\
 \.env|config|settings|\
 admin|login|auth|token|secret|key|\
 test|dev|staging|debug|\
+api|callback|export|download|redirect|\
 \.json|\.xml" \
 "${PASSIVE_DIR}/all_endpoints.txt" \
 | sort -u \
@@ -142,15 +155,16 @@ echo "    -> $(wc -l < "${PASSIVE_DIR}/interesting_candidates.txt") candidats in
 # -----------------------------
 # 5️⃣ Validació (Liveness)
 # -----------------------------
-show_progress 5 "Comprovant URLs vives (HTTPX)..."
+show_progress 5 "Comprovant URLs vives i resolent redireccions..."
 
 httpx -l "${PASSIVE_DIR}/interesting_candidates.txt" \
--silent -status-code -follow-redirects \
--no-color \
+-silent -follow-redirects -json \
+| jq -r 'if .final_url then .final_url else .url end' \
+| sort -u \
 > "${PASSIVE_DIR}/alive_interesting.txt"
 check_error
 
-echo "    -> $(wc -l < "${PASSIVE_DIR}/alive_interesting.txt") URLs vives i interessants"
+echo "    -> $(wc -l < "${PASSIVE_DIR}/alive_interesting.txt") URLs vives (resoltes)"
 
 # -----------------------------
 # 6️⃣ Tecnologies i Mètodes
@@ -172,11 +186,29 @@ GF_TEMPLATES=(xss sqli lfi ssrf ssti rce idor redirect)
 for tpl in "${GF_TEMPLATES[@]}"; do
     gf "$tpl" "${PASSIVE_DIR}/all_endpoints.txt" \
     | sort -u \
+    | awk '{
+        original=$0;
+        s=$0;
+        # 1. Normalitzar paràmetres query (key=value -> key=X)
+        gsub(/=[^&]*/, "=X", s);
+        # 2. Normalitzar UUIDs i IDs numèrics en la ruta per evitar duplicats
+        gsub(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/, "UUID", s);
+        gsub(/\/[0-9]+/, "/ID", s);
+        if (!seen[s]++) print original;
+    }' \
     > "${GF_DIR}/${tpl}.txt" || true
 done
 
 # Custom GF interesting params
 grep -Ei "[\?&](id|file|path|url|redirect|next)=" "${PASSIVE_DIR}/all_endpoints.txt" \
+| awk '{
+    original=$0;
+    s=$0;
+    gsub(/=[^&]*/, "=X", s);
+    gsub(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/, "UUID", s);
+    gsub(/\/[0-9]+/, "/ID", s);
+    if (!seen[s]++) print original;
+}' \
 > "${GF_DIR}/params_interesting.txt" || [ $? -eq 1 ]
 check_error
 
