@@ -1,0 +1,66 @@
+# NitH (Needle in the Haystack)
+
+**NitH** és una eina de *reconeixement web* (passiu + actiu) per bug bounty i pentesting. Combina enumeració històrica i validació activa per trobar ràpidament els endpoints que realment importen.
+
+---
+
+## 🚀 Què fa
+
+* **Recon passiu**: Wayback Machine (URLs històriques)
+* **Recon actiu**: enumeració i validació en viu
+* Filtrat d'endpoints sensibles (backups, configs, APIs, paràmetres…)
+* Detecció de vectors amb **GF patterns** (XSS, LFI, SSRF, etc.)
+* Resultats centralitzats a `recon_DOMINI/`
+
+---
+
+## 📦 Instal·lació
+
+```bash
+git clone https://github.com/usuari/nith.git
+cd nith
+chmod +x *.sh
+```
+
+---
+
+## 🔧 Dependències
+
+**Eines externes:**
+
+* waybackurls
+* httpx
+* gf
+* subfinder
+* assetfinder (opcional)
+* dnsx (opcional)
+
+```bash
+go install github.com/tomnomnom/waybackurls@latest
+go install github.com/projectdiscovery/httpx/cmd/httpx@latest
+go install github.com/tomnomnom/gf@latest
+go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
+```
+
+---
+
+## ⚙️ Ús bàsic
+
+```bash
+./recon_passiu.sh exemple.com
+./recon_actiu.sh exemple.com
+```
+
+Tots els resultats s'emmagatzemen a:
+
+```
+recon_exemple.com/
+```
+
+---
+
+## ⚠️ Nota
+
+Només per a **entorns autoritzats**.
+
+> *Find the needle in a haystack with NitH.*
