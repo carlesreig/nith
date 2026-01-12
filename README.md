@@ -26,6 +26,7 @@
 git clone https://github.com/usuari/nith.git
 cd nith
 chmod +x *.sh
+./install.sh
 ```
 
 ---
