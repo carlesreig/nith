@@ -1,5 +1,11 @@
 # NitH (Needle in the Haystack)
 
+```bash
+    ░█▀█░▀█▀░▀█▀░█░█
+    ░█░█░░█░░░█░░█▀█
+    ░▀░▀░▀▀▀░░▀░░▀░▀
+```
+
 **NitH** és una eina de *reconeixement web* (passiu + actiu) per bug bounty i pentesting. Combina enumeració històrica i validació activa per trobar ràpidament els endpoints que realment importen.
 
 ---
