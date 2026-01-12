@@ -23,7 +23,7 @@
 ## 📦 Instal·lació
 
 ```bash
-git clone https://github.com/usuari/nith.git
+git clone https://github.com/carlesreig/nith.git
 cd nith
 chmod +x *.sh
 ./install.sh
