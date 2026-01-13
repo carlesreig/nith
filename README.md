@@ -1,4 +1,4 @@
-# NitH (Needle in the Haystack)
+# NitH (Needle in the Haystack) Recon tool
 
 ```bash
     ░█▀█░▀█▀░▀█▀░█░█
