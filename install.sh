@@ -87,13 +87,14 @@ echo -e "${GREEN}[✓] Patrons GF instal·lats a ~/.gf/${RESET}"
 # Descarregar diccionari FUZZING
 echo -e "${YELLOW}[*] Descarregant diccionari fuzzing en carpeta sistema${RESET}"
 DEST="/usr/share/seclists/Discovery/Web-Content"
-URL="https://github.com/danielmiessler/SecLists/raw/master/Discovery/Web-Content/raft-large-directories.txt"
+#URL="https://github.com/danielmiessler/SecLists/raw/master/Discovery/Web-Content/raft-large-directories.txt"
+URL="https://github.com/danielmiessler/SecLists/raw/master/Discovery/Web-Content/raft-medium-directories.txt"
 
-if [ -f "$DEST/raft-large-directories.txt" ]; then
-    echo -e "${GREEN}[✓] El diccionari ja existeix a $DEST/raft-large-directories.txt${RESET}"
+if [ -f "$DEST/raft-medium-directories.txt" ]; then
+    echo -e "${GREEN}[✓] El diccionari ja existeix a $DEST/raft-medium-directories.txt${RESET}"
 else
-    sudo mkdir -p "$DEST" && sudo wget -q "$URL" -O "$DEST/raft-large-directories.txt"
-    echo -e "${GREEN}[✓] Diccionari 'raft-large-directories.txt' descarregat a $DEST${RESET}"
+    sudo mkdir -p "$DEST" && sudo wget -q "$URL" -O "$DEST/raft-medium-directories.txt"
+    echo -e "${GREEN}[✓] Diccionari 'raft-medium-directories.txt' descarregat a $DEST${RESET}"
 fi
 
 # --- 5. Permisos d'execució ---

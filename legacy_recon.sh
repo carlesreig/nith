@@ -12,6 +12,11 @@ ORANGE='\033[38;5;208m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
+# Número de versió
+VERSION="v0.1.1"
+
+# flag per netejar fitxers temporals, per defecte true
+CLEAN_TEMP_FILES=true
 TOTAL_STEPS=7
 
 # --- INICI TEMPS ---
@@ -38,7 +43,10 @@ echo -e "${ORANGE}
 ░█░█░░█░░░█░░█▀█░░░█░░░█▀▀░█░█░█▀█░█░░░░█░
 ░▀░▀░▀▀▀░░▀░░▀░▀░░░▀▀▀░▀▀▀░▀▀▀░▀░▀░▀▀▀░░▀░
 ${NC}"
+# Mostrar versió just a sota
+echo -e "${YELLOW}Versió: ${VERSION}${NC}"
 
+# --- 0. Domini ---
 read -p "Introdueix el domini (format DOMINI.TLD): " DOMAIN
 [[ -z "$DOMAIN" ]] && echo -e "${RED}[!] Domini buit${NC}" && exit 1
 
@@ -124,17 +132,18 @@ check_error
 
 # TODO comprovar si podem agilitar aquest procés amb paral·lel·lisme o filtres
 # -----------------------------
-# 4️⃣ Legacy Paths (FFUF)
+# 4️⃣ Legacy Paths (FFUF optimitzat)
 # -----------------------------
-show_progress 4 "Bruteforce legacy (FFUF)..."
+show_progress 4 "Bruteforce legacy (FFUF optimitzat)..."
 
-WORDLIST="/usr/share/seclists/Discovery/Web-Content/raft-large-directories.txt"
+WORDLIST="/usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt"
 
 if [[ -f "$WORDLIST" ]]; then
-    ffuf -u "https://$DOMAIN/FUZZ" \
+    timeout 20m ffuf -u "https://$DOMAIN/FUZZ" \
     -w "$WORDLIST" \
-    -mc 200,301,403 \
-    -t 50 -s \
+    -mc 200,301 \
+    -timeout 5 \
+    -t 40 -s \
     -of json \
     -o "${BASE_DIR}/ffuf_legacy.json"
 
@@ -145,6 +154,7 @@ else
     touch "${BASE_DIR}/legacy_paths.txt"
 fi
 check_error
+
 
 # -----------------------------
 # 5️⃣ Unificació final
@@ -206,10 +216,48 @@ for f in "$BASE_DIR"/*; do
     echo -e "$(basename "$f") | $size bytes | $lines línies"
 done
 
+# -----------------------------
+# 🧹 Neteja de fitxers temporals, raw
+# -----------------------------
+TEMP_FILES=(
+    "gau.txt"
+    "wayback.txt"
+    "wayback_raw.txt"
+    "no_assets.txt"
+    "dedup_params.txt"
+    "normalized_urls.txt"
+    "ffuf_legacy.json"
+)
+
+echo -e "${YELLOW}[*] Netejant fitxers temporals...${NC}"
+
+for f in "${TEMP_FILES[@]}"; do
+    if [[ -f "${BASE_DIR}/$f" ]]; then
+        rm -f "${BASE_DIR}/$f"
+    fi
+done
+
+echo -e "${GREEN}[OK] Neteja completada${NC}"
+
+# --- Fi del script ---
+echo -e "\n${GREEN}[✓] Recon completat per a: $DOMAIN${NC}"
+echo -e "${GREEN}[✓] Resultats desats a: $BASE_DIR${NC}"
+echo -e "${YELLOW}Fitxer | Mida | Línies${NC}"
+
+for f in "$BASE_DIR"/*; do
+    lines=$(wc -l < "$f")
+    # Mostrar només si té almenys 1 línia
+    if [ "$lines" -gt 0 ]; then
+        size=$(stat -c%s "$f")
+        echo -e "$(basename "$f") | $size bytes | $lines línies"
+    fi
+done
+
 # --- TEMPS TOTAL ---
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
 HOURS=$((ELAPSED / 3600))
 MINUTES=$(((ELAPSED % 3600) / 60))
 SECONDS=$((ELAPSED % 60))
-echo -e "${ORANGE}\nTemps total d'execució: %02d:%02d:%02d (HH:MM:SS)${NC}" "$HOURS" "$MINUTES" "$SECONDS"
+
+printf "${ORANGE}\nTemps total d'execució: %02d:%02d:%02d (HH:MM:SS)${NC}\n" "$HOURS" "$MINUTES" "$SECONDS"

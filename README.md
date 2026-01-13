@@ -54,14 +54,14 @@ go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
 ## ⚙️ Ús bàsic
 
 ```bash
-./recon_passiu.sh exemple.com
-./recon_actiu.sh exemple.com
+./active_recon.sh exemple.com
+./legacy_recon.sh exemple.com
 ```
 
 Tots els resultats s'emmagatzemen a:
 
 ```
-recon_exemple.com/
+recon_exemple_com/*.*
 ```
 
 ---
