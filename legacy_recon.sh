@@ -2,7 +2,6 @@
 
 set -o pipefail
 
-# Assegurar que les eines de Go estan al PATH
 export PATH=$PATH:$HOME/go/bin
 
 # Colors
@@ -11,20 +10,19 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 ORANGE='\033[38;5;208m'
 BLUE='\033[0;34m'
-# tput més compatible amb terminals
-# YELLOW=$(tput setaf 3)
-# YELLOW_BOLD=$(tput bold; tput setaf 3)
-# NC=$(tput sgr0)
-
 NC='\033[0m'
 
 TOTAL_STEPS=7
+
+# --- INICI TEMPS ---
+START_TIME=$(date +%s)
 
 function show_progress() {
     local step=$1
     local msg=$2
     local percent=$((step * 100 / TOTAL_STEPS))
-    echo -e "\n${BLUE}[Pas ${step}/${TOTAL_STEPS}]${NC} ${YELLOW}${msg}${NC} (${percent}%)"
+    local timestamp=$(date +"%H:%M %d/%m")
+    echo -e "\n${BLUE}[Pas ${step}/${TOTAL_STEPS}]${NC} ${YELLOW}${msg}${NC} (${percent}%) ${timestamp}"
 }
 
 function check_error() {
@@ -35,188 +33,183 @@ function check_error() {
     fi
 }
 
-# Mostrar ASCII art
 echo -e "${ORANGE}
 ░█▀█░▀█▀░▀█▀░█░█░░░█░░░█▀▀░█▀▀░█▀█░█▀▀░█░█
 ░█░█░░█░░░█░░█▀█░░░█░░░█▀▀░█░█░█▀█░█░░░░█░
 ░▀░▀░▀▀▀░░▀░░▀░▀░░░▀▀▀░▀▀▀░▀▀▀░▀░▀░▀▀▀░░▀░
 ${NC}"
 
-# ---------------------------------------------------------
-# Unified Passive & Legacy Recon
-# Combines Wayback, GAU, Katana (passive), FFUF (legacy), and GF
-# ---------------------------------------------------------
-
-# --- Demanar domini ---
 read -p "Introdueix el domini (format DOMINI.TLD): " DOMAIN
+[[ -z "$DOMAIN" ]] && echo -e "${RED}[!] Domini buit${NC}" && exit 1
 
-if [[ -z "$DOMAIN" ]]; then
-  echo -e "${RED}[!] Domini buit${NC}"
-  exit 1
-fi
-
-# Normalització del nom de carpeta (coincident amb active_recon.sh: '.' -> '_')
 SAFE_DOMAIN=$(echo "$DOMAIN" | tr '.' '_')
 BASE_DIR="recon_${SAFE_DOMAIN}"
-PASSIVE_DIR="${BASE_DIR}/passive"
-GF_DIR="${PASSIVE_DIR}/gf"
-
-mkdir -p "$GF_DIR"
+mkdir -p "$BASE_DIR"
 
 echo -e "${GREEN}[*] Recon Passiu i Legacy per: $DOMAIN${NC}"
-echo -e "${GREEN}[*] Resultats a: $PASSIVE_DIR${NC}"
-echo
+echo -e "${GREEN}[*] Resultats a: $BASE_DIR${NC}"
 
 # -----------------------------
-# 1️⃣ Recol·lecció d'URLs (Wayback + GAU)
+# 1️⃣ Recol·lecció + filtratge inicial
 # -----------------------------
-show_progress 1 "Obtenint URLs històriques (Wayback + GAU)..."
+show_progress 1 "Obtenint URLs (GAU filtrat + Wayback)..."
 
-# Utilitzem fitxers temporals o directament al raw
-{
-  waybackurls "$DOMAIN" 2>/dev/null
-  gau "$DOMAIN" 2>/dev/null
-} | sort -u > "${PASSIVE_DIR}/wayback_raw.txt"
-# Validar pas anterior
-check_error
+ASSET_BLACKLIST="png,jpg,jpeg,gif,svg,css,woff,woff2,ttf,eot,mp4,mp3,pdf,map,ico"
 
-if [ ! -s "${PASSIVE_DIR}/wayback_raw.txt" ]; then
-    echo -e "${YELLOW}[!] No s'han trobat URLs. Potser les eines (gau, waybackurls) no estan al PATH o no hi ha resultats.${NC}"
-fi
-
-echo "    -> $(wc -l < "${PASSIVE_DIR}/wayback_raw.txt") URLs totals (raw)"
-
-# -----------------------------
-# 2️⃣ JS Recon (sobre històric)
-# -----------------------------
-show_progress 2 "Analitzant fitxers JS (Katana)..."
-
-# Katana busca nous endpoints dins dels JS trobats a l'històric
-katana -list "${PASSIVE_DIR}/wayback_raw.txt" -jc -d 2 -silent -nc \
+gau --blacklist $ASSET_BLACKLIST "$DOMAIN" \
 | sort -u \
-> "${PASSIVE_DIR}/js_endpoints.txt" || true
+> "${BASE_DIR}/gau.txt"
+
+waybackurls "$DOMAIN" \
+| grep -Eiv "\.(png|jpg|jpeg|gif|svg|css|woff|woff2|ttf|eot|mp4|mp3|pdf|map|ico)(\?|$)" \
+| sort -u \
+> "${BASE_DIR}/wayback.txt"
+
+cat "${BASE_DIR}/gau.txt" "${BASE_DIR}/wayback.txt" \
+| sort -u \
+> "${BASE_DIR}/wayback_raw.txt"
+
+echo "    -> $(wc -l < "${BASE_DIR}/wayback_raw.txt") URLs després de filtratge inicial"
 check_error
 
-echo "    -> $(wc -l < "${PASSIVE_DIR}/js_endpoints.txt") nous endpoints via JS"
+# -----------------------------
+# 2️⃣ Deduplicació + normalització + priorització
+# -----------------------------
+show_progress 2 "Deduplicant, normalitzant i prioritzant URLs..."
+
+grep -Eiv "\.(js|css|png|jpg|jpeg|gif|svg)(\?|$)" \
+"${BASE_DIR}/wayback_raw.txt" \
+> "${BASE_DIR}/no_assets.txt"
+
+# Deduplicació per estructura de paràmetres
+awk '{
+    s=$0
+    gsub(/=[^&]*/, "=X", s)
+    if (!seen[s]++) print $0
+}' "${BASE_DIR}/no_assets.txt" \
+> "${BASE_DIR}/dedup_params.txt"
+
+# Normalització final
+awk '
+{
+    url=$0
+    gsub(/=[^&]*/, "=X", url)
+    gsub(/&+/,"&",url)
+    gsub(/\?&/,"?",url)
+    print url
+}
+' "${BASE_DIR}/dedup_params.txt" \
+| sort -u \
+> "${BASE_DIR}/normalized_urls.txt"
+
+# URLs prioritàries (sobre normalitzades)
+grep -E "\?|\.env|\.json|\.xml|config|admin|login|api|debug|test|dev|staging" \
+"${BASE_DIR}/normalized_urls.txt" \
+> "${BASE_DIR}/priority_urls.txt"
+
+echo "    -> $(wc -l < "${BASE_DIR}/priority_urls.txt") URLs prioritàries"
+check_error
 
 # -----------------------------
-# 3️⃣ Legacy Paths Bruteforce
+# 3️⃣ JS Recon (Katana)
 # -----------------------------
-show_progress 3 "Bruteforce de rutes legacy (FFUF)..."
+show_progress 3 "Analitzant JS (Katana)..."
+
+katana -list "${BASE_DIR}/priority_urls.txt" -jc -d 2 -silent -nc \
+| sort -u \
+> "${BASE_DIR}/js_endpoints.txt" || true
+
+echo "    -> $(wc -l < "${BASE_DIR}/js_endpoints.txt") endpoints JS"
+check_error
+
+# TODO comprovar si podem agilitar aquest procés amb paral·lel·lisme o filtres
+# -----------------------------
+# 4️⃣ Legacy Paths (FFUF)
+# -----------------------------
+show_progress 4 "Bruteforce legacy (FFUF)..."
 
 WORDLIST="/usr/share/seclists/Discovery/Web-Content/raft-large-directories.txt"
 
 if [[ -f "$WORDLIST" ]]; then
     ffuf -u "https://$DOMAIN/FUZZ" \
     -w "$WORDLIST" \
-    -mc 200,403,301 \
+    -mc 200,301,403 \
     -t 50 -s \
     -of json \
-    -o "${PASSIVE_DIR}/ffuf_legacy.json"
+    -o "${BASE_DIR}/ffuf_legacy.json"
 
-    jq -r '.results[].url' "${PASSIVE_DIR}/ffuf_legacy.json" 2>/dev/null \
+    jq -r '.results[].url' "${BASE_DIR}/ffuf_legacy.json" \
     | sort -u \
-    > "${PASSIVE_DIR}/legacy_paths.txt"
-    
-    echo "    -> $(wc -l < "${PASSIVE_DIR}/legacy_paths.txt") rutes legacy trobades"
+    > "${BASE_DIR}/legacy_paths.txt"
 else
-    echo -e "${YELLOW}[!] Wordlist no trobada: $WORDLIST (saltant pas)${NC}"
-    touch "${PASSIVE_DIR}/legacy_paths.txt"
+    touch "${BASE_DIR}/legacy_paths.txt"
 fi
 check_error
 
 # -----------------------------
-# 4️⃣ Unificació i Filtratge
+# 5️⃣ Unificació final
 # -----------------------------
-show_progress 4 "Unificant i filtrant resultats..."
+show_progress 5 "Unificant resultats finals..."
 
-cat "${PASSIVE_DIR}/wayback_raw.txt" \
-    "${PASSIVE_DIR}/js_endpoints.txt" \
-    "${PASSIVE_DIR}/legacy_paths.txt" \
+cat \
+"${BASE_DIR}/priority_urls.txt" \
+"${BASE_DIR}/js_endpoints.txt" \
+"${BASE_DIR}/legacy_paths.txt" \
 | sort -u \
-> "${PASSIVE_DIR}/all_endpoints.txt"
+> "${BASE_DIR}/all_endpoints.txt"
 
-# Filtrar fitxers interessants (Backups, Configs, etc.)
-grep -Ei "\
-backup|\.bak|\.old|\.zip|\.tar|\.gz|\.7z|\
-\.sql|\.db|\.sqlite|\
-\.env|config|settings|\
-admin|login|auth|token|secret|key|\
-test|dev|staging|debug|\
-api|callback|export|download|redirect|\
-\.json|\.xml" \
-"${PASSIVE_DIR}/all_endpoints.txt" \
-| sort -u \
-> "${PASSIVE_DIR}/interesting_candidates.txt"
+echo "    -> $(wc -l < "${BASE_DIR}/all_endpoints.txt") endpoints totals"
 check_error
 
-echo "    -> $(wc -l < "${PASSIVE_DIR}/interesting_candidates.txt") candidats interessants"
-
 # -----------------------------
-# 5️⃣ Validació (Liveness)
+# 6️⃣ Liveness + tecnologies
 # -----------------------------
-show_progress 5 "Comprovant URLs vives i resolent redireccions..."
+show_progress 6 "Validant URLs vives..."
 
-httpx -l "${PASSIVE_DIR}/interesting_candidates.txt" \
+httpx -l "${BASE_DIR}/all_endpoints.txt" \
 -silent -follow-redirects -json \
 | jq -r 'if .final_url then .final_url else .url end' \
 | sort -u \
-> "${PASSIVE_DIR}/alive_interesting.txt"
+> "${BASE_DIR}/alive_interesting.txt"
 check_error
 
-echo "    -> $(wc -l < "${PASSIVE_DIR}/alive_interesting.txt") URLs vives (resoltes)"
-
-# -----------------------------
-# 6️⃣ Tecnologies i Mètodes
-# -----------------------------
-show_progress 6 "Detectant tecnologies i mètodes..."
-
-httpx -l "${PASSIVE_DIR}/alive_interesting.txt" \
+httpx -l "${BASE_DIR}/alive_interesting.txt" \
 -tech-detect -x GET,POST,PUT,DELETE,PATCH,OPTIONS -silent \
-> "${PASSIVE_DIR}/tech_and_methods.txt"
-check_error
+> "${BASE_DIR}/tech_and_methods.txt"
 
 # -----------------------------
-# 7️⃣ GF Patterns
+# 7️⃣ GF patterns (sobre URLs vives)
 # -----------------------------
-show_progress 7 "Aplicant patrons GF..."
+show_progress 7 "Aplicant patrons GF sobre endpoints vius..."
 
 GF_TEMPLATES=(xss sqli lfi ssrf ssti rce idor redirect)
 
 for tpl in "${GF_TEMPLATES[@]}"; do
-    gf "$tpl" "${PASSIVE_DIR}/all_endpoints.txt" \
+    gf "$tpl" "${BASE_DIR}/alive_interesting.txt" \
     | sort -u \
-    | awk '{
-        original=$0;
-        s=$0;
-        # 1. Normalitzar paràmetres query (key=value -> key=X)
-        gsub(/=[^&]*/, "=X", s);
-        # 2. Normalitzar UUIDs i IDs numèrics en la ruta per evitar duplicats
-        gsub(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/, "UUID", s);
-        gsub(/\/[0-9]+/, "/ID", s);
-        if (!seen[s]++) print original;
-    }' \
-    > "${GF_DIR}/${tpl}.txt" || true
+    > "${BASE_DIR}/${tpl}.txt" || true
 done
-
-# Custom GF interesting params
-grep -Ei "[\?&](id|file|path|url|redirect|next)=" "${PASSIVE_DIR}/all_endpoints.txt" \
-| awk '{
-    original=$0;
-    s=$0;
-    gsub(/=[^&]*/, "=X", s);
-    gsub(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/, "UUID", s);
-    gsub(/\/[0-9]+/, "/ID", s);
-    if (!seen[s]++) print original;
-}' \
-> "${GF_DIR}/params_interesting.txt" || [ $? -eq 1 ]
-check_error
 
 echo
 echo -e "${GREEN}================== RESUM ==================${NC}"
-echo "Total Endpoints: $(wc -l < "${PASSIVE_DIR}/all_endpoints.txt")"
-echo "Vives (Interessants): $(wc -l < "${PASSIVE_DIR}/alive_interesting.txt")"
-echo "GF XSS: $(wc -l < "${GF_DIR}/xss.txt")"
-echo "GF SQLi: $(wc -l < "${GF_DIR}/sqli.txt")"
+echo "Endpoints totals: $(wc -l < "${BASE_DIR}/all_endpoints.txt")"
+echo "URLs vives: $(wc -l < "${BASE_DIR}/alive_interesting.txt")"
+echo "GF XSS: $(wc -l < "${BASE_DIR}/xss.txt")"
+echo "GF SQLi: $(wc -l < "${BASE_DIR}/sqli.txt")"
 echo
-echo -e "${GREEN}[✓] Recon Passiu/Legacy completat!${NC}"
+echo -e "${GREEN}[✓] Recon Passiu / Legacy optimitzat completat!${NC}"
+echo -e "${GREEN}[✓] Resultats desats a: $BASE_DIR${NC}"
+echo -e "${YELLOW}Fitxer | Mida | Línies${NC}"
+for f in "$BASE_DIR"/*; do
+    size=$(stat -c%s "$f")            # mida en bytes
+    lines=$(wc -l < "$f")             # número de línies
+    echo -e "$(basename "$f") | $size bytes | $lines línies"
+done
+
+# --- TEMPS TOTAL ---
+END_TIME=$(date +%s)
+ELAPSED=$((END_TIME - START_TIME))
+HOURS=$((ELAPSED / 3600))
+MINUTES=$(((ELAPSED % 3600) / 60))
+SECONDS=$((ELAPSED % 60))
+echo -e "${ORANGE}\nTemps total d'execució: %02d:%02d:%02d (HH:MM:SS)${NC}" "$HOURS" "$MINUTES" "$SECONDS"
