@@ -4,39 +4,20 @@ set -o pipefail
 
 export PATH=$PATH:$HOME/go/bin
 
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-ORANGE='\033[38;5;208m'
-BLUE='\033[0;34m'
-NC='\033[0m'
+# Imports
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common_utils.sh"
 
 # Número de versió
-VERSION="v0.1.1"
+VERSION="v1.0.0"
 
 # flag per netejar fitxers temporals, per defecte true
 CLEAN_TEMP_FILES=true
 TOTAL_STEPS=7
+EXIT_ON_ERROR=false
 
 # --- INICI TEMPS ---
 START_TIME=$(date +%s)
-
-function show_progress() {
-    local step=$1
-    local msg=$2
-    local percent=$((step * 100 / TOTAL_STEPS))
-    local timestamp=$(date +"%H:%M %d/%m")
-    echo -e "\n${BLUE}[Pas ${step}/${TOTAL_STEPS}]${NC} ${YELLOW}${msg}${NC} (${percent}%) ${timestamp}"
-}
-
-function check_error() {
-    if [ $? -ne 0 ]; then
-        echo -e "${RED}[!] Error crític en el pas anterior.${NC}"
-    else
-        echo -e "${GREEN}[OK] Pas completat.${NC}"
-    fi
-}
 
 echo -e "${ORANGE}
 ░█▀█░▀█▀░▀█▀░█░█░░░█░░░█▀▀░█▀▀░█▀█░█▀▀░█░█
@@ -52,14 +33,19 @@ read -p "Introdueix el domini (format DOMINI.TLD): " DOMAIN
 
 SAFE_DOMAIN=$(echo "$DOMAIN" | tr '.' '_')
 BASE_DIR="recon_${SAFE_DOMAIN}"
+STATE_FILE="$BASE_DIR/.recon_state_legacy"
 mkdir -p "$BASE_DIR"
 
 echo -e "${GREEN}[*] Recon Passiu i Legacy per: $DOMAIN${NC}"
 echo -e "${GREEN}[*] Resultats a: $BASE_DIR${NC}"
 
+# Inicialitzar estat
+init_or_load_state STEP1_COLLECT STEP2_NORMALIZE STEP3_JS STEP4_LEGACY STEP5_UNIFY STEP6_ALIVE STEP7_GF
+
 # -----------------------------
 # 1️⃣ Recol·lecció + filtratge inicial
 # -----------------------------
+if [[ "$STEP1_COLLECT" != "done" ]]; then
 show_progress 1 "Obtenint URLs (GAU filtrat + Wayback)..."
 
 ASSET_BLACKLIST="png,jpg,jpeg,gif,svg,css,woff,woff2,ttf,eot,mp4,mp3,pdf,map,ico"
@@ -76,13 +62,18 @@ waybackurls "$DOMAIN" \
 cat "${BASE_DIR}/gau.txt" "${BASE_DIR}/wayback.txt" \
 | sort -u \
 > "${BASE_DIR}/wayback_raw.txt"
+RET=$?
 
 echo "    -> $(wc -l < "${BASE_DIR}/wayback_raw.txt") URLs després de filtratge inicial"
+(exit $RET)
 check_error
+if [ $RET -eq 0 ]; then mark_done STEP1_COLLECT; fi
+fi
 
 # -----------------------------
 # 2️⃣ Deduplicació + normalització + priorització
 # -----------------------------
+if [[ "$STEP2_NORMALIZE" != "done" ]]; then
 show_progress 2 "Deduplicant, normalitzant i prioritzant URLs..."
 
 grep -Eiv "\.(js|css|png|jpg|jpeg|gif|svg)(\?|$)" \
@@ -114,26 +105,60 @@ awk '
 grep -E "\?|\.env|\.json|\.xml|config|admin|login|api|debug|test|dev|staging" \
 "${BASE_DIR}/normalized_urls.txt" \
 > "${BASE_DIR}/priority_urls.txt"
+RET=$?
 
 echo "    -> $(wc -l < "${BASE_DIR}/priority_urls.txt") URLs prioritàries"
+(exit $RET)
 check_error
+if [ $RET -eq 0 ]; then mark_done STEP2_NORMALIZE; fi
+fi
 
 # -----------------------------
 # 3️⃣ JS Recon (Katana)
 # -----------------------------
+if [[ "$STEP3_JS" != "done" ]]; then
 show_progress 3 "Analitzant JS (Katana)..."
 
-katana -list "${BASE_DIR}/priority_urls.txt" -jc -d 2 -silent -nc \
-| sort -u \
-> "${BASE_DIR}/js_endpoints.txt" || true
+JS_RAW="${BASE_DIR}/js_endpoints_raw.txt"
+JS_TMP="${BASE_DIR}/js_tmp.txt"
+> "$JS_TMP"
+
+# Katana amb streaming (stdbuf) per no bloquejar si hi ha molts resultats
+stdbuf -oL katana -list "${BASE_DIR}/priority_urls.txt" -jc -d 2 -silent -nc \
+| tee "$JS_TMP" > /dev/null &
+
+KATANA_PID=$!
+
+# Procés en background per moure dades de TMP a RAW (simulant anew/streaming)
+(
+  while kill -0 $KATANA_PID 2>/dev/null || [ -s "$JS_TMP" ]; do
+      if [ -s "$JS_TMP" ]; then
+          cat "$JS_TMP" >> "$JS_RAW"
+          > "$JS_TMP"
+      fi
+      sleep 0.5
+  done
+) &
+
+wait $KATANA_PID
+[ -s "$JS_TMP" ] && cat "$JS_TMP" >> "$JS_RAW"
+rm -f "$JS_TMP"
+
+sort -u "$JS_RAW" > "${BASE_DIR}/js_endpoints.txt"
+rm -f "$JS_RAW"
+
+RET=$?
 
 echo "    -> $(wc -l < "${BASE_DIR}/js_endpoints.txt") endpoints JS"
+(exit $RET)
 check_error
+if [ $RET -eq 0 ]; then mark_done STEP3_JS; fi
+fi
 
-# TODO comprovar si podem agilitar aquest procés amb paral·lel·lisme o filtres
 # -----------------------------
 # 4️⃣ Legacy Paths (FFUF optimitzat)
 # -----------------------------
+if [[ "$STEP4_LEGACY" != "done" ]]; then
 show_progress 4 "Bruteforce legacy (FFUF optimitzat)..."
 
 WORDLIST="/usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt"
@@ -153,12 +178,17 @@ if [[ -f "$WORDLIST" ]]; then
 else
     touch "${BASE_DIR}/legacy_paths.txt"
 fi
+RET=$?
+(exit $RET)
 check_error
+if [ $RET -eq 0 ]; then mark_done STEP4_LEGACY; fi
+fi
 
 
 # -----------------------------
 # 5️⃣ Unificació final
 # -----------------------------
+if [[ "$STEP5_UNIFY" != "done" ]]; then
 show_progress 5 "Unificant resultats finals..."
 
 cat \
@@ -167,13 +197,18 @@ cat \
 "${BASE_DIR}/legacy_paths.txt" \
 | sort -u \
 > "${BASE_DIR}/all_endpoints.txt"
+RET=$?
 
 echo "    -> $(wc -l < "${BASE_DIR}/all_endpoints.txt") endpoints totals"
+(exit $RET)
 check_error
+if [ $RET -eq 0 ]; then mark_done STEP5_UNIFY; fi
+fi
 
 # -----------------------------
 # 6️⃣ Liveness + tecnologies
 # -----------------------------
+if [[ "$STEP6_ALIVE" != "done" ]]; then
 show_progress 6 "Validant URLs vives..."
 
 httpx -l "${BASE_DIR}/all_endpoints.txt" \
@@ -181,15 +216,21 @@ httpx -l "${BASE_DIR}/all_endpoints.txt" \
 | jq -r 'if .final_url then .final_url else .url end' \
 | sort -u \
 > "${BASE_DIR}/alive_interesting.txt"
+RET1=$?
+(exit $RET1)
 check_error
 
 httpx -l "${BASE_DIR}/alive_interesting.txt" \
 -tech-detect -x GET,POST,PUT,DELETE,PATCH,OPTIONS -silent \
 > "${BASE_DIR}/tech_and_methods.txt"
+RET2=$?
+if [ $RET1 -eq 0 ] && [ $RET2 -eq 0 ]; then mark_done STEP6_ALIVE; fi
+fi
 
 # -----------------------------
 # 7️⃣ GF patterns (sobre URLs vives)
 # -----------------------------
+if [[ "$STEP7_GF" != "done" ]]; then
 show_progress 7 "Aplicant patrons GF sobre endpoints vius..."
 
 GF_TEMPLATES=(xss sqli lfi ssrf ssti rce idor redirect)
@@ -198,7 +239,10 @@ for tpl in "${GF_TEMPLATES[@]}"; do
     gf "$tpl" "${BASE_DIR}/alive_interesting.txt" \
     | sort -u \
     > "${BASE_DIR}/${tpl}.txt" || true
+    remove_if_empty "${BASE_DIR}/${tpl}.txt"
 done
+mark_done STEP7_GF
+fi
 
 echo
 echo -e "${GREEN}================== RESUM ==================${NC}"
@@ -233,7 +277,7 @@ echo -e "${YELLOW}[*] Netejant fitxers temporals...${NC}"
 
 for f in "${TEMP_FILES[@]}"; do
     if [[ -f "${BASE_DIR}/$f" ]]; then
-        rm -f "${BASE_DIR}/$f"
+        rm -f "${BASE_DIR}/$f" 2>/dev/null
     fi
 done
 
@@ -254,10 +298,4 @@ for f in "$BASE_DIR"/*; do
 done
 
 # --- TEMPS TOTAL ---
-END_TIME=$(date +%s)
-ELAPSED=$((END_TIME - START_TIME))
-HOURS=$((ELAPSED / 3600))
-MINUTES=$(((ELAPSED % 3600) / 60))
-SECONDS=$((ELAPSED % 60))
-
-printf "${ORANGE}\nTemps total d'execució: %02d:%02d:%02d (HH:MM:SS)${NC}\n" "$HOURS" "$MINUTES" "$SECONDS"
+print_elapsed_time "$START_TIME"

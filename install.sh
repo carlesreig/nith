@@ -89,6 +89,7 @@ echo -e "${YELLOW}[*] Descarregant diccionari fuzzing en carpeta sistema${RESET}
 DEST="/usr/share/seclists/Discovery/Web-Content"
 #URL="https://github.com/danielmiessler/SecLists/raw/master/Discovery/Web-Content/raft-large-directories.txt"
 URL="https://github.com/danielmiessler/SecLists/raw/master/Discovery/Web-Content/raft-medium-directories.txt"
+#URL="https://github.com/danielmiessler/SecLists/raw/master/Discovery/Web-Content/raft-small-directories.txt"
 
 if [ -f "$DEST/raft-medium-directories.txt" ]; then
     echo -e "${GREEN}[✓] El diccionari ja existeix a $DEST/raft-medium-directories.txt${RESET}"
