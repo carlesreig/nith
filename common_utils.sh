@@ -45,7 +45,9 @@ check_error() {
 
 # Elimina fitxer si està buit
 remove_if_empty() {
-    [ -f "$1" ] && [ ! -s "$1" ] && rm -f "$1"
+    if [ -f "$1" ] && [ ! -s "$1" ]; then
+        rm -f "$1"
+    fi
 }
 
 # Imprimeix el temps total d'execució

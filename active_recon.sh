@@ -92,8 +92,8 @@ assetfinder --subs-only "$DOMAIN" \
 | while read -r line; do
     echo -ne "\r\033[K${GREEN}[*] Subdomini trobat: ${line}${NC}"
 done
-echo ""
 check_error
+echo ""
 mark_done STEP1_SUBDOMAINS
 fi
 
@@ -144,7 +144,7 @@ fi
 if [[ "$STEP4_NORMALIZE" != "done" ]]; then
 show_progress 4 "Normalitzant endpoints..."
 tr -cd '\11\12\15\40-\176' < "$ENDPOINTS_RAW" \
-| sed -E 's/=[^&?]+/X/g; s/[0-9]{2,}/ID/g' | sort -u > "$ENDPOINTS_CLEAN"
+| sed -E 's/=[^&?]+/=X/g; s/[0-9]{2,}/ID/g' | sort -u > "$ENDPOINTS_CLEAN"
 
 if [ "$DO_ALIVE_CHECK" = true ]; then
     show_progress 4 "Alive check activat..."
