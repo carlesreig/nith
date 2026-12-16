@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+tool="${MOCK_TOOL:-$(basename "$0")}"
+printf '%s\n' "$tool $*" >> "$MOCK_LOG"
+
+case "$tool" in
+    assetfinder)
+        if [[ "${MOCK_ASSETFINDER_FAIL:-0}" == "1" ]]; then
+            exit 42
+        fi
+        echo "example.invalid"
+        ;;
+    httprobe)
+        while IFS= read -r host; do
+            [[ -n "$host" ]] && printf 'https://%s\n' "$host"
+        done
+        ;;
+    anew)
+        target=$1
+        touch "$target"
+        while IFS= read -r line; do
+            grep -Fxq -- "$line" "$target" || printf '%s\n' "$line" >> "$target"
+        done
+        ;;
+    httpx)
+        input_file=""
+        mode="plain"
+        for arg in "$@"; do
+            case "$arg" in
+                -l) read_file_next=1 ;;
+                *)
+                    if [[ "${read_file_next:-0}" == "1" ]]; then
+                        input_file=$arg
+                        read_file_next=0
+                    fi
+                    [[ "$arg" == "-ip" ]] && mode="ip"
+                    [[ "$arg" == "-json" ]] && mode="json"
+                    [[ "$arg" == "-tech-detect" ]] && mode="tech"
+                    ;;
+            esac
+        done
+        if [[ "$mode" == "tech" ]]; then
+            echo "https://example.invalid [mock]"
+        elif [[ -n "$input_file" && -f "$input_file" ]]; then
+            while IFS= read -r url; do
+                case "$mode" in
+                    ip) printf '%s [93.184.216.34]\n' "$url" ;;
+                    json) printf '{"url":"%s"}\n' "$url" ;;
+                    *) printf '%s\n' "$url" ;;
+                esac
+            done < "$input_file"
+        fi
+        ;;
+    katana)
+        echo "https://example.invalid/?id=123"
+        echo "https://example.invalid/app.js"
+        ;;
+    gf)
+        if [[ $# -ge 2 && -f "$2" ]]; then
+            cat "$2"
+        else
+            cat
+        fi
+        ;;
+    gau|waybackurls)
+        echo "https://example.invalid/?id=123"
+        ;;
+    jq)
+        cat >/dev/null
+        echo "https://example.invalid/?id=123"
+        ;;
+    curl|wget|nc|ncat|netcat|ssh|telnet|ffuf)
+        echo "Blocked network-capable command in isolated test: $tool" >&2
+        exit 125
+        ;;
+    *)
+        echo "Unexpected mocked command: $tool" >&2
+        exit 127
+        ;;
+esac

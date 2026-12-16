@@ -64,6 +64,16 @@ Tots els resultats s'emmagatzemen a:
 recon_exemple_com/*.*
 ```
 
+## 🧪 Tests
+
+Executa la suite localment amb:
+
+```bash
+bash tests/run.sh
+```
+
+La suite comprova la sintaxi, els fluxos principals, la represa i la gestió d'un error de dependència. Les eines externes es substitueixen per simulacions i tots els fitxers es creen en directoris temporals; no es fan peticions de xarxa ni escanejos reals. GitHub Actions també executa aquests tests en cada push i pull request.
+
 ---
 
 ## ⚠️ Nota
