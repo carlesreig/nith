@@ -27,15 +27,21 @@ TOTAL_STEPS=7
 START_TIME=$(date +%s)
 
 # ASCII art inicial
-echo -e "${ORANGE}
+if [[ ${NITH_WORKER:-} != 1 ]]; then
+    echo -e "${ORANGE}
 ░█▀█░▀█▀░▀█▀░█░█░░░█▀▄░█▀▀░█▀▀░█▀█░█▀█
 ░█░█░░█░░░█░░█▀█░░░█▀▄░█▀▀░█░░░█░█░█░█
 ░▀░▀░▀▀▀░░▀░░▀░▀░░░▀░▀░▀▀▀░▀▀▀░▀▀▀░▀░▀
 ${NC}"
-echo -e "${YELLOW}Versió: ${VERSION}${NC}"
+    echo -e "${YELLOW}Versió: ${VERSION}${NC}"
+fi
 
 # --- 0. Domini ---
-read -p "Introdueix el domini (DOMINI.TLD): " DOMAIN
+if [[ ${NITH_WORKER:-} == 1 ]]; then
+    DOMAIN=$NITH_DOMAIN
+else
+    read -r -p "Introdueix el domini (DOMINI.TLD): " DOMAIN
+fi
 if [[ -z "$DOMAIN" ]]; then
   echo -e "${RED}[!] No s'ha introduït cap domini${NC}"
   exit 1
@@ -43,6 +49,10 @@ fi
 
 SAFE_DOMAIN=$(echo "$DOMAIN" | tr '.' '_')
 BASE_DIR="recon_${SAFE_DOMAIN}"
+if [[ ${NITH_WORKER:-} != 1 ]]; then
+    run_recon_supervisor "$SCRIPT_DIR/active_recon.sh" "$DOMAIN" "$BASE_DIR"
+    exit $?
+fi
 mkdir -p "$BASE_DIR"
 
 # --- Estat del Recon ---
@@ -78,7 +88,6 @@ HOSTS_FILE="$BASE_DIR/hosts_${SAFE_DOMAIN}.txt"
 HOSTS_IP="$BASE_DIR/hosts_ip_${SAFE_DOMAIN}.txt"
 ENDPOINTS_CLEAN="$BASE_DIR/endpoints_clean_${SAFE_DOMAIN}.txt"
 ENDPOINTS_RAW="$BASE_DIR/endpoints_raw_${SAFE_DOMAIN}.txt"
-ENDPOINTS_TMP="$BASE_DIR/endpoints_tmp_${SAFE_DOMAIN}.txt"
 
 echo -e "${GREEN}[*] Recon Actiu per a: $DOMAIN${NC}"
 echo -e "${GREEN}[*] Carpeta de treball: $BASE_DIR${NC}"
@@ -108,34 +117,13 @@ check_error
 mark_done STEP2_IPS
 fi
 
-# --- 3. Crawling endpoints amb paral·lelisme i streaming ---
+# --- 3. Crawling endpoints en streaming ---
 if [[ "$STEP3_CRAWL" != "done" ]]; then
 show_progress 3 "Crawling d'endpoints (Katana, streaming)..."
 
-# katana escriu en un fitxer temporal mentre es filtra en temps real
 stdbuf -oL katana -list "$HOSTS_FILE" -d 3 -jc -silent -nc \
-| grep -Ev '\.(png|jpg|jpeg|css|svg|woff|ico|map)$' \
-| tee "$ENDPOINTS_TMP" > /dev/null &
-
-KATANA_PID=$!
-
-# Paral·lel: normalització de dades en temps real
-(
-  while kill -0 $KATANA_PID 2>/dev/null || [ -s "$ENDPOINTS_TMP" ]; do
-      if [ -s "$ENDPOINTS_TMP" ]; then
-          cat "$ENDPOINTS_TMP" | anew "$ENDPOINTS_RAW" > /dev/null 2>&1
-          > "$ENDPOINTS_TMP"
-      fi
-      sleep 0.5
-  done
-) &
-
-wait $KATANA_PID
-
-# Un últim cop per no perdre dades pendents
-[ -s "$ENDPOINTS_TMP" ] && cat "$ENDPOINTS_TMP" | anew "$ENDPOINTS_RAW" > /dev/null 2>&1
-rm -f "$ENDPOINTS_TMP"
-
+| grep --line-buffered -Ev '\.(png|jpg|jpeg|css|svg|woff|ico|map)$' \
+| anew "$ENDPOINTS_RAW" > /dev/null
 check_error
 mark_done STEP3_CRAWL
 fi

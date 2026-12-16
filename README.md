@@ -54,15 +54,28 @@ go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
 ## ⚙️ Ús bàsic
 
 ```bash
-./active_recon.sh exemple.com
-./legacy_recon.sh exemple.com
+./active_recon.sh
+./legacy_recon.sh
 ```
+
+Introdueix el domini quan el programa el demani.
 
 Tots els resultats s'emmagatzemen a:
 
 ```
 recon_exemple_com/*.*
 ```
+
+Durant l'execució es mostra cada 10 segons el fitxer de resultats modificat
+més recentment, la seva mida, l'hora d'actualització i l'última línia disponible.
+Algunes eines poden retenir resultats en memòria; una hora antiga no implica
+necessàriament que l'execució estigui bloquejada.
+
+En un terminal interactiu, prem `p` per pausar tots els processos del recon i
+`r` per reprendre'ls. La pausa només dura mentre el procés i el terminal
+continuïn oberts. `Ctrl+C` atura l'execució; si es torna a executar, es reprèn
+des del primer pas pendent, no des del punt exacte dins del pas.
+Cal disposar de `setsid` (habitualment proporcionat per util-linux).
 
 ## 🧪 Tests
 

@@ -61,6 +61,81 @@ print_elapsed_time() {
     $((elapsed/3600)) $(((elapsed%3600)/60)) $((elapsed%60))
 }
 
+# Supervises the complete recon in a separate process group so that every
+# pipeline and its children can be paused together.
+run_recon_supervisor() {
+    local script=$1 domain=$2 base_dir=$3
+    local pid status key paused=false interactive=false last_update=$SECONDS
+    local file newest newest_time mtime size last
+
+    if ! command -v setsid >/dev/null 2>&1; then
+        echo "[!] Cal 'setsid' per supervisar el recon." >&2
+        return 1
+    fi
+
+    [[ -t 0 && -t 1 ]] && interactive=true
+    if $interactive; then
+        echo "[Controls] p: pausar | r: reprendre | Ctrl+C: aturar"
+    fi
+
+    NITH_WORKER=1 NITH_DOMAIN="$domain" setsid bash "$script" </dev/null &
+    pid=$!
+    trap 'kill -CONT -- "-$pid" 2>/dev/null; kill -TERM -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+
+    while kill -0 "$pid" 2>/dev/null; do
+        key=
+        if $interactive; then
+            read -r -s -n 1 -t 1 key </dev/tty || true
+        else
+            sleep 1
+        fi
+
+        case "$key" in
+            p|P)
+                if ! $paused && kill -STOP -- "-$pid" 2>/dev/null; then
+                    paused=true
+                    echo "[Pausa] Recon pausat. Prem r per reprendre."
+                fi
+                ;;
+            r|R)
+                if $paused && kill -CONT -- "-$pid" 2>/dev/null; then
+                    paused=false
+                    echo "[Pausa] Recon reprès."
+                    last_update=$SECONDS
+                fi
+                ;;
+        esac
+
+        if ! $paused && (( SECONDS - last_update >= 10 )); then
+            newest= newest_time=0
+            for file in "$base_dir"/*; do
+                [[ -f "$file" ]] || continue
+                mtime=$(stat -c '%Y' -- "$file") || continue
+                if [[ -z "$newest" ]] || (( mtime > newest_time )); then
+                    newest=$file
+                    newest_time=$mtime
+                fi
+            done
+            if [[ -n "$newest" ]]; then
+                size=$(stat -c '%s' -- "$newest")
+                mtime=$(stat -c '%y' -- "$newest")
+                last=$(tail -n 1 -- "$newest" | LC_ALL=C tr -cd '\11\40-\176' | cut -c 1-200)
+                printf '\n[Activitat] %s | %s bytes | actualitzat %s\n' "${newest##*/}" "$size" "${mtime%%.*}"
+                [[ -n "$last" ]] && printf '[Última línia] %s\n' "$last"
+            else
+                echo "[Activitat] Recon en execució; encara no hi ha fitxers de resultats."
+            fi
+            last_update=$SECONDS
+        fi
+    done
+    wait "$pid"
+    status=$?
+    trap - EXIT INT TERM HUP
+    return "$status"
+}
+
 # ================= STATE MANAGEMENT =================
 
 load_state() {

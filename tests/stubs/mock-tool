@@ -53,8 +53,19 @@ case "$tool" in
         fi
         ;;
     katana)
+        if [[ "${MOCK_SLOW_KATANA:-0}" == 1 ]]; then
+            echo "$$" > "$MOCK_KATANA_PID"
+            for ((i=1; i<=30; i++)); do
+                echo "$i" >> "$MOCK_KATANA_TICKS"
+                echo "https://example.invalid/?id=$i"
+                sleep 1
+            done
+            exit 0
+        fi
         echo "https://example.invalid/?id=123"
         echo "https://example.invalid/app.js"
+        [[ "${MOCK_KATANA_FAIL:-0}" == 1 ]] && exit 42
+        exit 0
         ;;
     gf)
         if [[ $# -ge 2 && -f "$2" ]]; then

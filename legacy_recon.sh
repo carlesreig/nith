@@ -19,20 +19,29 @@ EXIT_ON_ERROR=false
 # --- INICI TEMPS ---
 START_TIME=$(date +%s)
 
-echo -e "${ORANGE}
+if [[ ${NITH_WORKER:-} != 1 ]]; then
+    echo -e "${ORANGE}
 ░█▀█░▀█▀░▀█▀░█░█░░░█░░░█▀▀░█▀▀░█▀█░█▀▀░█░█
 ░█░█░░█░░░█░░█▀█░░░█░░░█▀▀░█░█░█▀█░█░░░░█░
 ░▀░▀░▀▀▀░░▀░░▀░▀░░░▀▀▀░▀▀▀░▀▀▀░▀░▀░▀▀▀░░▀░
 ${NC}"
-# Mostrar versió just a sota
-echo -e "${YELLOW}Versió: ${VERSION}${NC}"
+    echo -e "${YELLOW}Versió: ${VERSION}${NC}"
+fi
 
 # --- 0. Domini ---
-read -p "Introdueix el domini (format DOMINI.TLD): " DOMAIN
+if [[ ${NITH_WORKER:-} == 1 ]]; then
+    DOMAIN=$NITH_DOMAIN
+else
+    read -r -p "Introdueix el domini (format DOMINI.TLD): " DOMAIN
+fi
 [[ -z "$DOMAIN" ]] && echo -e "${RED}[!] Domini buit${NC}" && exit 1
 
 SAFE_DOMAIN=$(echo "$DOMAIN" | tr '.' '_')
 BASE_DIR="recon_${SAFE_DOMAIN}"
+if [[ ${NITH_WORKER:-} != 1 ]]; then
+    run_recon_supervisor "$SCRIPT_DIR/legacy_recon.sh" "$DOMAIN" "$BASE_DIR"
+    exit $?
+fi
 STATE_FILE="$BASE_DIR/.recon_state_legacy"
 mkdir -p "$BASE_DIR"
 
@@ -120,30 +129,12 @@ if [[ "$STEP3_JS" != "done" ]]; then
 show_progress 3 "Analitzant JS (Katana)..."
 
 JS_RAW="${BASE_DIR}/js_endpoints_raw.txt"
-JS_TMP="${BASE_DIR}/js_tmp.txt"
-> "$JS_TMP"
-
-# Katana amb streaming (stdbuf) per no bloquejar si hi ha molts resultats
 stdbuf -oL katana -list "${BASE_DIR}/priority_urls.txt" -jc -d 2 -silent -nc \
-| tee "$JS_TMP" > /dev/null &
-
-KATANA_PID=$!
-
-# Procés en background per moure dades de TMP a RAW (simulant anew/streaming)
-(
-  while kill -0 $KATANA_PID 2>/dev/null || [ -s "$JS_TMP" ]; do
-      if [ -s "$JS_TMP" ]; then
-          cat "$JS_TMP" >> "$JS_RAW"
-          > "$JS_TMP"
-      fi
-      sleep 0.5
-  done
-) &
-
-wait $KATANA_PID
-[ -s "$JS_TMP" ] && cat "$JS_TMP" >> "$JS_RAW"
-rm -f "$JS_TMP"
-
+>> "$JS_RAW"
+RET=$?
+(exit "$RET")
+check_error
+if [ "$RET" -ne 0 ]; then exit "$RET"; fi
 sort -u "$JS_RAW" > "${BASE_DIR}/js_endpoints.txt"
 rm -f "$JS_RAW"
 
@@ -164,7 +155,7 @@ show_progress 4 "Bruteforce legacy (FFUF optimitzat)..."
 WORDLIST="/usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt"
 
 if [[ -f "$WORDLIST" ]]; then
-    timeout 20m ffuf -u "https://$DOMAIN/FUZZ" \
+    timeout --foreground 20m ffuf -u "https://$DOMAIN/FUZZ" \
     -w "$WORDLIST" \
     -mc 200,301 \
     -timeout 5 \

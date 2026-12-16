@@ -34,7 +34,7 @@ for tool in assetfinder httprobe anew httpx katana gf gau waybackurls jq curl wg
     printf '#!/usr/bin/env bash\nMOCK_TOOL=%q exec bash %q "$@"\n' "$tool" "$TEST_DIR/stubs/mock-tool" > "$MOCK_BIN/$tool"
     chmod +x "$MOCK_BIN/$tool"
 done
-for tool in bash dirname date mkdir tr sed sort grep xargs head tee stdbuf cat rm wc stat awk touch sleep timeout; do
+for tool in bash dirname date mkdir tr sed sort grep xargs head tee stdbuf cat rm wc stat awk touch sleep timeout setsid tail cut python3; do
     ln -s "$(command -v "$tool")" "$MOCK_BIN/$tool"
 done
 export PATH="$MOCK_BIN"
@@ -82,6 +82,24 @@ if (
 fi
 assert_file_contains "$FAIL_DIR/recon_example_invalid/.recon_state" "STEP1_SUBDOMAINS=pending"
 
+echo "Testing crawler failures leave the step pending..."
+for mode in active legacy; do
+    work="$TMP_DIR/$mode-katana-failure"
+    mkdir -p "$work"
+    if (
+        cd "$work"
+        export MOCK_KATANA_FAIL=1
+        printf 'example.invalid\n' | bash "$ROOT_DIR/${mode}_recon.sh" >"$TMP_DIR/$mode-katana-failure.log" 2>&1
+    ); then
+        fail "$mode recon succeeded when katana failed"
+    fi
+    if [[ "$mode" == active ]]; then
+        assert_file_contains "$work/recon_example_invalid/.recon_state" "STEP3_CRAWL=pending"
+    else
+        assert_file_contains "$work/recon_example_invalid/.recon_state_legacy" "STEP3_JS=pending"
+    fi
+done
+
 echo "Testing legacy recon with mocked tools..."
 LEGACY_DIR="$TMP_DIR/legacy"
 mkdir -p "$LEGACY_DIR"
@@ -94,6 +112,9 @@ mkdir -p "$LEGACY_DIR"
 }
 assert_file_contains "$LEGACY_DIR/recon_example_invalid/all_endpoints.txt" "https://example.invalid/?id=123"
 assert_file_contains "$LEGACY_DIR/recon_example_invalid/.recon_state_legacy" "STEP7_GF=done"
+
+echo "Testing interactive pause, resume, activity, and interruption..."
+python3 "$TEST_DIR/test_supervisor.py" "$ROOT_DIR" "$TMP_DIR"
 
 if grep -Eq '^(curl|wget|nc|ncat|netcat|ssh|telnet|ffuf)( |$)' "$MOCK_LOG"; then
     fail "a network-capable command was invoked during the tests"
