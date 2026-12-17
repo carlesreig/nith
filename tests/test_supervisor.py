@@ -12,7 +12,7 @@ from pathlib import Path
 root, tmp = map(Path, sys.argv[1:])
 
 
-def run(mode, check_activity):
+def run(mode, silent):
     work = tmp / f"{mode}-interactive"
     work.mkdir()
     ticks = work / "ticks"
@@ -24,6 +24,7 @@ def run(mode, check_activity):
             MOCK_SLOW_KATANA="1",
             MOCK_KATANA_TICKS=str(ticks),
             MOCK_KATANA_PID=str(katana_pid),
+            MOCK_SILENT_KATANA="1" if silent else "0",
         )
         os.execvp("bash", ["bash", str(root / f"{mode}_recon.sh")])
 
@@ -49,7 +50,14 @@ def run(mode, check_activity):
     try:
         wait_for(lambda: b"Introdueix el domini" in output, "domain prompt missing")
         os.write(fd, b"example.invalid\n")
+        wait_for(lambda: b"[p]: pausar | [r]: reprendre" in output,
+                 "pause and resume controls missing")
         wait_for(lambda: count() >= 2, "crawler did not start")
+        if silent:
+            old_time = time.time() - 3600
+            for result in (work / "recon_example_invalid").iterdir():
+                if result.is_file():
+                    os.utime(result, (old_time, old_time))
         os.write(fd, b"p")
         wait_for(lambda: b"Recon pausat" in output, "pause not confirmed")
         time.sleep(0.3)
@@ -59,10 +67,16 @@ def run(mode, check_activity):
         os.write(fd, b"r")
         wait_for(lambda: b"Recon repr" in output, "resume not confirmed")
         wait_for(lambda: count() > paused_count, "crawler did not resume")
-        if check_activity:
-            wait_for(lambda: b"[Activitat]" in output, "activity update missing", 13)
-            assert b"endpoints_raw_example_invalid.txt" in output
-            assert "[Última línia]".encode() in output
+        wait_for(lambda: b"[Activitat] Processos:" in output, "activity update missing", 13)
+        assert b"CPU " in output
+        if silent:
+            wait_for(lambda: b"Cap fitxer de resultats actualitzat" in output,
+                     "missing warning about absent output")
+        else:
+            wait_for(lambda: b"endpoints_raw_example_invalid.txt" in output,
+                     "crawler output not reported")
+            wait_for(lambda: "[Última línia]".encode() in output,
+                     "last output line missing")
         os.write(fd, b"\x03")
         wait_for(lambda: os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None,
                  "supervisor did not exit after Ctrl+C")
@@ -86,5 +100,5 @@ def run(mode, check_activity):
         os.close(fd)
 
 
-run("active", True)
-run("legacy", False)
+run("active", False)
+run("legacy", True)

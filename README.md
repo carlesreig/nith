@@ -66,10 +66,13 @@ Tots els resultats s'emmagatzemen a:
 recon_exemple_com/*.*
 ```
 
-Durant l'execució es mostra cada 10 segons el fitxer de resultats modificat
-més recentment, la seva mida, l'hora d'actualització i l'última línia disponible.
-Algunes eines poden retenir resultats en memòria; una hora antiga no implica
-necessàriament que l'execució estigui bloquejada.
+Durant l'execució es mostren cada 10 segons els processos del recon, el seu
+estat i el temps de CPU acumulat. També es mostra el fitxer de resultats
+modificat més recentment durant l'execució, la seva mida, l'hora d'actualització
+i l'última línia disponible. Si no hi ha fitxers nous, s'indica explícitament.
+Un procés viu o amb consum de CPU no garanteix que avanci, i algunes eines
+retenen resultats en memòria: una hora antiga no implica necessàriament un
+bloqueig. Els errors de les eines es mostren al terminal.
 
 En un terminal interactiu, prem `p` per pausar tots els processos del recon i
 `r` per reprendre'ls. La pausa només dura mentre el procés i el terminal

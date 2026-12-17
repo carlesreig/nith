@@ -66,7 +66,7 @@ print_elapsed_time() {
 run_recon_supervisor() {
     local script=$1 domain=$2 base_dir=$3
     local pid status key paused=false interactive=false last_update=$SECONDS
-    local file newest newest_time mtime size last
+    local file newest newest_time mtime size last start_time now processes
 
     if ! command -v setsid >/dev/null 2>&1; then
         echo "[!] Cal 'setsid' per supervisar el recon." >&2
@@ -75,9 +75,11 @@ run_recon_supervisor() {
 
     [[ -t 0 && -t 1 ]] && interactive=true
     if $interactive; then
-        echo "[Controls] p: pausar | r: reprendre | Ctrl+C: aturar"
+        echo "[Controls] [p]: pausar | [r]: reprendre | Ctrl+C: aturar"
     fi
 
+    start_time=$(date +%s)
+    echo "[Activitat] Iniciant el recon; s'informarà de l'estat cada 10 segons."
     NITH_WORKER=1 NITH_DOMAIN="$domain" setsid bash "$script" </dev/null &
     pid=$!
     trap 'kill -CONT -- "-$pid" 2>/dev/null; kill -TERM -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null' EXIT
@@ -109,11 +111,19 @@ run_recon_supervisor() {
         esac
 
         if ! $paused && (( SECONDS - last_update >= 10 )); then
+            processes=$(ps -eo pgid=,stat=,time=,comm= | awk -v group="$pid" \
+                '$1 == group && $2 !~ /^Z/ { printf "%s (%s, CPU %s) ", $4, $2, $3 }') || processes=
+            if [[ -n "$processes" ]]; then
+                printf '\n[Activitat] Processos: %s\n' "$processes"
+            else
+                echo
+                echo "[Activitat] No s'han pogut identificar processos actius del recon."
+            fi
             newest= newest_time=0
             for file in "$base_dir"/*; do
                 [[ -f "$file" ]] || continue
                 mtime=$(stat -c '%Y' -- "$file") || continue
-                if [[ -z "$newest" ]] || (( mtime > newest_time )); then
+                if (( mtime >= start_time )) && { [[ -z "$newest" ]] || (( mtime > newest_time )); }; then
                     newest=$file
                     newest_time=$mtime
                 fi
@@ -121,12 +131,15 @@ run_recon_supervisor() {
             if [[ -n "$newest" ]]; then
                 size=$(stat -c '%s' -- "$newest")
                 mtime=$(stat -c '%y' -- "$newest")
+                now=$(date +%s)
+                (( now < newest_time )) && now=$newest_time
                 last=$(tail -n 1 -- "$newest" | LC_ALL=C tr -cd '\11\40-\176' | cut -c 1-200)
-                printf '\n[Activitat] %s | %s bytes | actualitzat %s\n' "${newest##*/}" "$size" "${mtime%%.*}"
+                printf '[Activitat] %s | %s bytes | actualitzat %s (fa %s s)\n' "${newest##*/}" "$size" "${mtime%%.*}" "$((now - newest_time))"
                 [[ -n "$last" ]] && printf '[Última línia] %s\n' "$last"
             else
-                echo "[Activitat] Recon en execució; encara no hi ha fitxers de resultats."
+                echo "[Activitat] Cap fitxer de resultats actualitzat durant aquesta execució."
             fi
+            echo "[Activitat] Sense canvis al fitxer no implica bloqueig: algunes eines retenen la sortida."
             last_update=$SECONDS
         fi
     done

@@ -34,7 +34,7 @@ for tool in assetfinder httprobe anew httpx katana gf gau waybackurls jq curl wg
     printf '#!/usr/bin/env bash\nMOCK_TOOL=%q exec bash %q "$@"\n' "$tool" "$TEST_DIR/stubs/mock-tool" > "$MOCK_BIN/$tool"
     chmod +x "$MOCK_BIN/$tool"
 done
-for tool in bash dirname date mkdir tr sed sort grep xargs head tee stdbuf cat rm wc stat awk touch sleep timeout setsid tail cut python3; do
+for tool in bash dirname date mkdir tr sed sort grep xargs head tee stdbuf cat rm wc stat awk touch sleep timeout setsid tail cut python3 ps; do
     ln -s "$(command -v "$tool")" "$MOCK_BIN/$tool"
 done
 export PATH="$MOCK_BIN"
