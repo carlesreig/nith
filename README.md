@@ -10,7 +10,7 @@
 
 ---
 
-## 🚀 Què fa
+## Què fa
 
 * **Recon passiu**: Wayback Machine (URLs històriques)
 * **Recon actiu**: enumeració i validació en viu
@@ -20,7 +20,7 @@
 
 ---
 
-## 📦 Instal·lació
+## Instal·lació
 
 ```bash
 git clone https://github.com/carlesreig/nith.git
@@ -31,7 +31,7 @@ chmod +x *.sh
 
 ---
 
-## 🔧 Dependències
+## Dependències
 
 **Eines externes:**
 
@@ -51,7 +51,7 @@ go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
 
 ---
 
-## ⚙️ Ús bàsic
+## Ús bàsic
 
 ```bash
 ./active_recon.sh
@@ -110,7 +110,7 @@ Si hi ha passos pendents, s'avisa que els resultats poden ser parcials.
 El remot rep també els fitxers ocults de la carpeta de resultats: comprova que
 el destí és adequat per a les dades abans d'acceptar.
 
-## 🧪 Tests
+## Tests
 
 Executa la suite localment amb:
 
@@ -122,7 +122,6 @@ La suite comprova la sintaxi, els fluxos principals, la represa i la gestió d'u
 
 ---
 
-## ⚠️ Nota
 
 Només per a **entorns autoritzats**.
 
