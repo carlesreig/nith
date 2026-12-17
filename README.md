@@ -86,6 +86,30 @@ parcials (no es repetiran automàticament). `Ctrl+C` atura l'execució; si es to
 des del primer pas pendent, no des del punt exacte dins del pas.
 Cal disposar de `setsid` (habitualment proporcionat per util-linux).
 
+### Enviament opcional a una carpeta remota
+
+En acabar un recon interactiu, NitH pregunta si vols enviar els resultats. Cal
+tenir instal·lats `rclone` i `gzip`, configurar el proveïdor amb `rclone config`
+i indicar la carpeta remota abans d'executar NitH, per exemple:
+
+```bash
+export NITH_RCLONE_REMOTE="drive:NitH"
+./active_recon.sh
+```
+
+Si acceptes, es crea una còpia temporal: els fitxers de més d'1 MiB es
+comprimeixen individualment amb gzip i s'envien a
+`drive:NitH/recon_exemple_com/` amb `rclone copy`. Els originals locals es
+conserven per poder reprendre el recon, i no s'esborren fitxers remots. Els
+fitxers remots antics poden continuar existint, inclosa una versió anterior
+sense comprimir. Si existeix un fitxer amb el mateix nom que un `.gz` a crear,
+l'enviament s'atura sense modificar els originals. L'error de compressió o
+enviament es mostra i retorna un codi d'error; pots tornar a executar el recon
+per repetir l'enviament. Les execucions no interactives no pregunten ni envien.
+Si hi ha passos pendents, s'avisa que els resultats poden ser parcials.
+El remot rep també els fitxers ocults de la carpeta de resultats: comprova que
+el destí és adequat per a les dades abans d'acceptar.
+
 ## 🧪 Tests
 
 Executa la suite localment amb:

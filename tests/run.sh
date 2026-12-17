@@ -34,7 +34,7 @@ for tool in assetfinder httprobe anew httpx katana gf gau waybackurls jq curl wg
     printf '#!/usr/bin/env bash\nMOCK_TOOL=%q exec bash %q "$@"\n' "$tool" "$TEST_DIR/stubs/mock-tool" > "$MOCK_BIN/$tool"
     chmod +x "$MOCK_BIN/$tool"
 done
-for tool in bash dirname date mkdir tr sed sort grep xargs head tee stdbuf cat rm mv wc stat awk touch sleep timeout setsid tail cut python3 ps mktemp stty; do
+for tool in bash dirname date mkdir tr sed sort grep xargs head tee stdbuf cat rm mv wc stat awk touch sleep timeout setsid tail cut python3 ps mktemp stty cp find gzip cmp chmod; do
     ln -s "$(command -v "$tool")" "$MOCK_BIN/$tool"
 done
 export PATH="$MOCK_BIN"
@@ -112,6 +112,45 @@ mkdir -p "$LEGACY_DIR"
 }
 assert_file_contains "$LEGACY_DIR/recon_example_invalid/all_endpoints.txt" "https://example.invalid/?id=123"
 assert_file_contains "$LEGACY_DIR/recon_example_invalid/.recon_state_legacy" "STEP7_GF=done"
+
+echo "Testing result export..."
+printf '#!/usr/bin/env bash\nexec bash %q "$@"\n' "$TEST_DIR/stubs/rclone" > "$MOCK_BIN/rclone"
+chmod +x "$MOCK_BIN/rclone"
+EXPORT_DIR="$TMP_DIR/export/recon_example_invalid"
+mkdir -p "$EXPORT_DIR/nested"
+python3 - "$EXPORT_DIR" <<'PY'
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+(root / "threshold.txt").write_bytes(b"a" * 1048576)
+(root / "nested" / "large file.txt").write_bytes(b"b" * 1048577)
+PY
+export MOCK_RCLONE_OUTPUT="$TMP_DIR/uploaded"
+source "$ROOT_DIR/common_utils.sh"
+upload_recon_results "$EXPORT_DIR" "drive:NitH" > "$TMP_DIR/export.log" 2>&1 || fail "export failed"
+[[ -f "$MOCK_RCLONE_OUTPUT/threshold.txt" ]] || fail "threshold file was compressed"
+[[ ! -e "$MOCK_RCLONE_OUTPUT/nested/large file.txt" ]] || fail "large file was not compressed"
+gzip -cd "$MOCK_RCLONE_OUTPUT/nested/large file.txt.gz" > "$TMP_DIR/decompressed"
+cmp "$TMP_DIR/decompressed" "$EXPORT_DIR/nested/large file.txt" || fail "compressed contents changed"
+[[ -f "$EXPORT_DIR/nested/large file.txt" ]] || fail "original was removed"
+assert_file_contains "$TMP_DIR/export.log" "drive:NitH/recon_example_invalid"
+
+touch "$EXPORT_DIR/nested/large file.txt.gz"
+if upload_recon_results "$EXPORT_DIR" "drive:NitH" > "$TMP_DIR/collision.log" 2>&1; then
+    fail "export overwrote an existing compressed filename"
+fi
+assert_file_contains "$TMP_DIR/collision.log" "ja existeix"
+rm "$EXPORT_DIR/nested/large file.txt.gz"
+if MOCK_RCLONE_FAIL=1 upload_recon_results "$EXPORT_DIR" "drive:NitH" > "$TMP_DIR/upload-failure.log" 2>&1; then
+    fail "export succeeded despite rclone failure"
+fi
+assert_file_contains "$TMP_DIR/upload-failure.log" "Ha fallat"
+[[ -f "$EXPORT_DIR/nested/large file.txt" ]] || fail "original was removed after failed upload"
+if upload_recon_results "$EXPORT_DIR" "" > "$TMP_DIR/no-remote.log" 2>&1; then
+    fail "export accepted a missing remote"
+fi
+assert_file_contains "$TMP_DIR/no-remote.log" "NITH_RCLONE_REMOTE"
 
 echo "Testing interactive pause, resume, activity, and interruption..."
 python3 "$TEST_DIR/test_supervisor.py" "$ROOT_DIR" "$TMP_DIR"
