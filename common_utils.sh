@@ -68,6 +68,69 @@ print_elapsed_time() {
     $((elapsed/3600)) $(((elapsed%3600)/60)) $((elapsed%60))
 }
 
+upload_recon_results() (
+    local base_dir=$1 remote=$2 staging file target list
+
+    if [[ -z "$remote" || "$remote" != *:* ]]; then
+        echo "[!] Configura NITH_RCLONE_REMOTE amb un destí rclone, per exemple drive:NitH." >&2
+        return 1
+    fi
+    if ! command -v rclone >/dev/null 2>&1 || ! command -v gzip >/dev/null 2>&1; then
+        echo "[!] Cal instal·lar rclone i gzip per enviar els resultats." >&2
+        return 1
+    fi
+    staging=$(mktemp -d) || { echo "[!] No s'ha pogut crear la còpia temporal." >&2; return 1; }
+    trap 'rm -rf -- "$staging"' EXIT
+    mkdir -- "$staging/results" || return 1
+    if ! cp -a -- "$base_dir/." "$staging/results/"; then
+        echo "[!] No s'han pogut copiar els resultats." >&2
+        return 1
+    fi
+    list="$staging/files"
+    if ! find "$staging/results" -type f -size +1048576c -print0 > "$list"; then
+        echo "[!] No s'han pogut identificar els fitxers grans." >&2
+        return 1
+    fi
+    while IFS= read -r -d '' file; do
+        target="${file}.gz"
+        if [[ -e "$target" || -L "$target" ]]; then
+            echo "[!] No es pot comprimir: ja existeix $target." >&2
+            return 1
+        fi
+        if ! gzip -c -- "$file" > "$target"; then
+            echo "[!] No s'ha pogut comprimir $file." >&2
+            return 1
+        fi
+        rm -- "$file" || return 1
+    done < "$list"
+    target="${remote%/}/${base_dir##*/}"
+    if ! rclone copy "$staging/results" "$target"; then
+        echo "[!] Ha fallat l'enviament a $target; els originals es conserven." >&2
+        return 1
+    fi
+    echo "[✓] Resultats enviats a $target."
+)
+
+offer_recon_upload() {
+    local base_dir=$1 state_file=$2 answer
+    if ! find "$base_dir" -type f ! -name '.recon_state*' -print -quit | grep -q .; then
+        return 0
+    fi
+    if [[ -f "$state_file" ]] && grep -qE '^STEP[0-9]+_[^=]+=pending$' "$state_file"; then
+        echo "[!] Hi ha passos pendents: els resultats poden ser parcials."
+    fi
+    if [[ -n ${NITH_RCLONE_REMOTE:-} ]]; then
+        echo "[*] Destí remot: ${NITH_RCLONE_REMOTE%/}/${base_dir##*/}"
+    else
+        echo "[*] No hi ha cap destí configurat a NITH_RCLONE_REMOTE."
+    fi
+    read -r -p "Vols enviar els resultats a la carpeta remota? [s/N] " answer </dev/tty || return 0
+    case "$answer" in
+        s|S|si|SI|Si|sí|Sí|SÍ) upload_recon_results "$base_dir" "${NITH_RCLONE_REMOTE:-}" ;;
+        *) echo "[*] Resultats no enviats." ;;
+    esac
+}
+
 # Supervises the complete recon in a separate process group so that every
 # pipeline and its children can be paused together.
 run_recon_supervisor() {
@@ -301,6 +364,9 @@ run_recon_supervisor() {
         rm -f -- "$step_file" "${step_file}.tmp"
     fi
     trap - EXIT INT TERM HUP
+    if (( status == 0 )) && $interactive; then
+        offer_recon_upload "$base_dir" "$STATE_FILE" || return 1
+    fi
     return "$status"
 }
 

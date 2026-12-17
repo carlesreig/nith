@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common_utils.sh"
 
 # Número de versió
-VERSION="v1.2"
+VERSION="v1.3"
 
 # flag per netejar fitxers temporals, per defecte true
 CLEAN_TEMP_FILES=true

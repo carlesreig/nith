@@ -134,6 +134,8 @@ def run(mode, silent):
             assert "[Activitat] Processos:" not in visible_screen(output)
             os.write(fd, b"r")
             wait_for(lambda: b"Recon completat" in output, "final output missing", 20)
+            wait_for(lambda: b"Vols enviar els resultats" in output, "upload prompt missing")
+            os.write(fd, b"n\n")
             wait_for(lambda: os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None,
                      "supervisor did not finish")
             assert "[Activitat] Processos:" not in visible_screen(output)
@@ -219,6 +221,9 @@ def run_skip(mode, paused):
             child_stat = Path(f"/proc/{int(child_pid.read_text())}/stat")
             assert not child_stat.exists() or child_stat.read_text().split()[2] == "Z", \
                 f"{mode}: crawler child survived skip"
+        wait_for(lambda: b"Vols enviar els resultats" in output, "upload prompt missing")
+        assert b"resultats poden ser parcials" in output
+        os.write(fd, b"n\n")
         wait_for(lambda: os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None,
                  "supervisor did not finish")
         _, status = os.waitpid(pid, 0)
@@ -285,6 +290,11 @@ def run_skip_pending_commands():
         assert not any(line.startswith("waybackurls ") for line in calls.read_text().splitlines())
         state = work / "recon_example_invalid" / ".recon_state_legacy"
         assert "STEP1_COLLECT=pending" in state.read_text()
+        wait_for(lambda: b"Vols enviar els resultats" in output or
+                 os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None,
+                 "supervisor neither prompted nor exited")
+        if b"Vols enviar els resultats" in output:
+            os.write(fd, b"n\n")
         wait_for(lambda: os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None,
                  "supervisor did not finish")
         os.waitpid(pid, 0)
@@ -297,3 +307,56 @@ def run_skip_pending_commands():
 
 
 run_skip_pending_commands()
+
+
+def run_upload(mode):
+    work = tmp / f"{mode}-upload"
+    results = work / "recon_example_invalid"
+    results.mkdir(parents=True)
+    original = results / "large result.txt"
+    original.write_bytes(b"x" * 1048577)
+    uploaded = work / "uploaded"
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(work)
+        os.environ.update(NITH_RCLONE_REMOTE="drive:NitH", MOCK_RCLONE_OUTPUT=str(uploaded))
+        os.execvp("bash", ["bash", str(root / f"{mode}_recon.sh")])
+
+    output = bytearray()
+
+    def wait_for(predicate, description):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if ready:
+                try:
+                    output.extend(os.read(fd, 65536))
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+            if predicate():
+                return
+        raise AssertionError(f"{mode}: {description}\n{output.decode(errors='replace')}")
+
+    try:
+        wait_for(lambda: b"Introdueix el domini" in output, "domain prompt missing")
+        os.write(fd, b"example.invalid\n")
+        wait_for(lambda: b"Vols enviar els resultats" in output, "upload prompt missing")
+        assert b"drive:NitH/recon_example_invalid" in output
+        os.write(fd, b"s\n")
+        wait_for(lambda: os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None,
+                 "upload did not finish")
+        _, status = os.waitpid(pid, 0)
+        pid = None
+        assert os.waitstatus_to_exitcode(status) == 0, output.decode(errors="replace")
+        assert original.exists()
+        assert (uploaded / "large result.txt.gz").exists()
+    finally:
+        if pid is not None:
+            os.kill(pid, signal.SIGTERM)
+            os.waitpid(pid, 0)
+        os.close(fd)
+
+
+run_upload("active")
+run_upload("legacy")

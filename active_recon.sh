@@ -7,7 +7,7 @@ export PATH=$PATH:$HOME/go/bin
 # --- CONFIGURACIÓ GENERAL ---
 DO_ALIVE_CHECK=false  # Canvia a true si vols fer alive check
 CLEAN_TEMP_FILES=true # Netejar fitxers temporals
-VERSION="v1.2"        # Versió consolidada
+VERSION="v1.3"        # Versió consolidada
 
 # --- CARREGA DE LLIBRERIES ---
 # Intentem carregar common_utils.sh si existeix
