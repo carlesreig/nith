@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common_utils.sh"
 
 # Número de versió
-VERSION="v1.0.0"
+VERSION="v1.2"
 
 # flag per netejar fitxers temporals, per defecte true
 CLEAN_TEMP_FILES=true
@@ -38,11 +38,11 @@ fi
 
 SAFE_DOMAIN=$(echo "$DOMAIN" | tr '.' '_')
 BASE_DIR="recon_${SAFE_DOMAIN}"
+STATE_FILE="$BASE_DIR/.recon_state_legacy"
 if [[ ${NITH_WORKER:-} != 1 ]]; then
     run_recon_supervisor "$SCRIPT_DIR/legacy_recon.sh" "$DOMAIN" "$BASE_DIR"
     exit $?
 fi
-STATE_FILE="$BASE_DIR/.recon_state_legacy"
 mkdir -p "$BASE_DIR"
 
 echo -e "${GREEN}[*] Recon Passiu i Legacy per: $DOMAIN${NC}"
@@ -54,7 +54,7 @@ init_or_load_state STEP1_COLLECT STEP2_NORMALIZE STEP3_JS STEP4_LEGACY STEP5_UNI
 # -----------------------------
 # 1️⃣ Recol·lecció + filtratge inicial
 # -----------------------------
-if [[ "$STEP1_COLLECT" != "done" ]]; then
+if [[ "$STEP1_COLLECT" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 1 )); then
 show_progress 1 "Obtenint URLs (GAU filtrat + Wayback)..."
 
 ASSET_BLACKLIST="png,jpg,jpeg,gif,svg,css,woff,woff2,ttf,eot,mp4,mp3,pdf,map,ico"
@@ -82,7 +82,7 @@ fi
 # -----------------------------
 # 2️⃣ Deduplicació + normalització + priorització
 # -----------------------------
-if [[ "$STEP2_NORMALIZE" != "done" ]]; then
+if [[ "$STEP2_NORMALIZE" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 2 )); then
 show_progress 2 "Deduplicant, normalitzant i prioritzant URLs..."
 
 grep -Eiv "\.(js|css|png|jpg|jpeg|gif|svg)(\?|$)" \
@@ -125,7 +125,7 @@ fi
 # -----------------------------
 # 3️⃣ JS Recon (Katana)
 # -----------------------------
-if [[ "$STEP3_JS" != "done" ]]; then
+if [[ "$STEP3_JS" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 3 )); then
 show_progress 3 "Analitzant JS (Katana)..."
 
 JS_RAW="${BASE_DIR}/js_endpoints_raw.txt"
@@ -149,7 +149,7 @@ fi
 # -----------------------------
 # 4️⃣ Legacy Paths (FFUF optimitzat)
 # -----------------------------
-if [[ "$STEP4_LEGACY" != "done" ]]; then
+if [[ "$STEP4_LEGACY" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 4 )); then
 show_progress 4 "Bruteforce legacy (FFUF optimitzat)..."
 
 WORDLIST="/usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt"
@@ -179,7 +179,7 @@ fi
 # -----------------------------
 # 5️⃣ Unificació final
 # -----------------------------
-if [[ "$STEP5_UNIFY" != "done" ]]; then
+if [[ "$STEP5_UNIFY" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 5 )); then
 show_progress 5 "Unificant resultats finals..."
 
 cat \
@@ -199,7 +199,7 @@ fi
 # -----------------------------
 # 6️⃣ Liveness + tecnologies
 # -----------------------------
-if [[ "$STEP6_ALIVE" != "done" ]]; then
+if [[ "$STEP6_ALIVE" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 6 )); then
 show_progress 6 "Validant URLs vives..."
 
 httpx -l "${BASE_DIR}/all_endpoints.txt" \
@@ -221,7 +221,7 @@ fi
 # -----------------------------
 # 7️⃣ GF patterns (sobre URLs vives)
 # -----------------------------
-if [[ "$STEP7_GF" != "done" ]]; then
+if [[ "$STEP7_GF" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 7 )); then
 show_progress 7 "Aplicant patrons GF sobre endpoints vius..."
 
 GF_TEMPLATES=(xss sqli lfi ssrf ssti rce idor redirect)
@@ -266,13 +266,16 @@ TEMP_FILES=(
 
 echo -e "${YELLOW}[*] Netejant fitxers temporals...${NC}"
 
-for f in "${TEMP_FILES[@]}"; do
-    if [[ -f "${BASE_DIR}/$f" ]]; then
-        rm -f "${BASE_DIR}/$f" 2>/dev/null
-    fi
-done
-
-echo -e "${GREEN}[OK] Neteja completada${NC}"
+if (( ${NITH_RESUME_AFTER:-0} == 0 )); then
+    for f in "${TEMP_FILES[@]}"; do
+        if [[ -f "${BASE_DIR}/$f" ]]; then
+            rm -f "${BASE_DIR}/$f" 2>/dev/null
+        fi
+    done
+    echo -e "${GREEN}[OK] Neteja completada${NC}"
+else
+    echo -e "${YELLOW}[*] Es conserven els fitxers temporals per reprendre el pas pendent.${NC}"
+fi
 
 # --- Fi del script ---
 echo -e "\n${GREEN}[✓] Recon completat per a: $DOMAIN${NC}"

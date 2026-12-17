@@ -70,13 +70,19 @@ Durant l'execució es mostren cada 10 segons els processos del recon, el seu
 estat i el temps de CPU acumulat. També es mostra el fitxer de resultats
 modificat més recentment durant l'execució, la seva mida, l'hora d'actualització
 i l'última línia disponible. Si no hi ha fitxers nous, s'indica explícitament.
+En un terminal interactiu, cada actualització substitueix l'anterior; quan la
+sortida es redirigeix a un fitxer, es conserven les actualitzacions com a registre.
 Un procés viu o amb consum de CPU no garanteix que avanci, i algunes eines
 retenen resultats en memòria: una hora antiga no implica necessàriament un
 bloqueig. Els errors de les eines es mostren al terminal.
 
 En un terminal interactiu, prem `p` per pausar tots els processos del recon i
 `r` per reprendre'ls. La pausa només dura mentre el procés i el terminal
-continuïn oberts. `Ctrl+C` atura l'execució; si es torna a executar, es reprèn
+continuïn oberts. Prem `s` per aturar les tasques del pas actual i continuar
+amb el següent, també mentre està pausat. El pas saltat queda pendent per a
+una altra execució i els resultats parcials es conserven; els passos següents
+poden fallar si necessiten dades que no s'han generat o completar-se amb dades
+parcials (no es repetiran automàticament). `Ctrl+C` atura l'execució; si es torna a executar, es reprèn
 des del primer pas pendent, no des del punt exacte dins del pas.
 Cal disposar de `setsid` (habitualment proporcionat per util-linux).
 

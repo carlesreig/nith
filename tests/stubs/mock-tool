@@ -54,9 +54,17 @@ case "$tool" in
         ;;
     katana)
         if [[ "${MOCK_SLOW_KATANA:-0}" == 1 ]]; then
+            if [[ "${MOCK_IGNORE_TERM:-0}" == 1 ]]; then
+                trap '' TERM
+                sleep 60 &
+                echo "$!" > "$MOCK_CHILD_PID"
+            fi
             echo "$$" > "$MOCK_KATANA_PID"
             for ((i=1; i<=30; i++)); do
                 echo "$i" >> "$MOCK_KATANA_TICKS"
+                if [[ $i == 15 && "${MOCK_KATANA_MESSAGE:-0}" == 1 ]]; then
+                    echo "mock crawler warning" >&2
+                fi
                 if [[ "${MOCK_SILENT_KATANA:-0}" != 1 ]]; then
                     echo "https://example.invalid/?id=$i"
                 fi
@@ -76,7 +84,14 @@ case "$tool" in
             cat
         fi
         ;;
-    gau|waybackurls)
+    gau)
+        if [[ "${MOCK_SLOW_GAU:-0}" == 1 ]]; then
+            echo "$$" > "$MOCK_GAU_PID"
+            sleep 30
+        fi
+        echo "https://example.invalid/?id=123"
+        ;;
+    waybackurls)
         echo "https://example.invalid/?id=123"
         ;;
     jq)

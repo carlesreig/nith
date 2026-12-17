@@ -7,7 +7,7 @@ export PATH=$PATH:$HOME/go/bin
 # --- CONFIGURACIÓ GENERAL ---
 DO_ALIVE_CHECK=false  # Canvia a true si vols fer alive check
 CLEAN_TEMP_FILES=true # Netejar fitxers temporals
-VERSION="v1.0.0"      # Versió consolidada
+VERSION="v1.2"        # Versió consolidada
 
 # --- CARREGA DE LLIBRERIES ---
 # Intentem carregar common_utils.sh si existeix
@@ -49,6 +49,7 @@ fi
 
 SAFE_DOMAIN=$(echo "$DOMAIN" | tr '.' '_')
 BASE_DIR="recon_${SAFE_DOMAIN}"
+STATE_FILE="$BASE_DIR/.recon_state"
 if [[ ${NITH_WORKER:-} != 1 ]]; then
     run_recon_supervisor "$SCRIPT_DIR/active_recon.sh" "$DOMAIN" "$BASE_DIR"
     exit $?
@@ -56,8 +57,6 @@ fi
 mkdir -p "$BASE_DIR"
 
 # --- Estat del Recon ---
-STATE_FILE="$BASE_DIR/.recon_state"
-
 init_state() {
 cat <<EOF > "$STATE_FILE"
 STEP1_SUBDOMAINS=pending
@@ -93,7 +92,7 @@ echo -e "${GREEN}[*] Recon Actiu per a: $DOMAIN${NC}"
 echo -e "${GREEN}[*] Carpeta de treball: $BASE_DIR${NC}"
 
 # --- 1. Subdominis vius ---
-if [[ "$STEP1_SUBDOMAINS" != "done" ]]; then
+if [[ "$STEP1_SUBDOMAINS" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 1 )); then
 show_progress 1 "Enumerant subdominis vius..."
 assetfinder --subs-only "$DOMAIN" \
 | xargs -P 10 -I{} bash -c 'echo {} | httprobe | sort -r | head -n 1' \
@@ -107,7 +106,7 @@ mark_done STEP1_SUBDOMAINS
 fi
 
 # --- 2. Resolució IPs ---
-if [[ "$STEP2_IPS" != "done" ]]; then
+if [[ "$STEP2_IPS" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 2 )); then
 show_progress 2 "Resolent IPs dels subdominis..."
 httpx -l "$HOSTS_FILE" -ip -silent -no-color \
 | grep -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' \
@@ -118,7 +117,7 @@ mark_done STEP2_IPS
 fi
 
 # --- 3. Crawling endpoints en streaming ---
-if [[ "$STEP3_CRAWL" != "done" ]]; then
+if [[ "$STEP3_CRAWL" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 3 )); then
 show_progress 3 "Crawling d'endpoints (Katana, streaming)..."
 
 stdbuf -oL katana -list "$HOSTS_FILE" -d 3 -jc -silent -nc \
@@ -129,7 +128,7 @@ mark_done STEP3_CRAWL
 fi
 
 # --- 4. Normalització final ---
-if [[ "$STEP4_NORMALIZE" != "done" ]]; then
+if [[ "$STEP4_NORMALIZE" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 4 )); then
 show_progress 4 "Normalitzant endpoints..."
 tr -cd '\11\12\15\40-\176' < "$ENDPOINTS_RAW" \
 | sed -E 's/=[^&?]+/=X/g; s/[0-9]{2,}/ID/g' | sort -u > "$ENDPOINTS_CLEAN"
@@ -144,7 +143,7 @@ mark_done STEP4_NORMALIZE
 fi
 
 # --- 5. Classificació d'endpoints ---
-if [[ "$STEP5_CLASSIFY" != "done" ]]; then
+if [[ "$STEP5_CLASSIFY" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 5 )); then
 show_progress 5 "Classificant endpoints..."
 declare -A ENDPOINT_CATEGORIES=(
     [API]='/api|graphql|wp-json|rest|v[0-9]+/'
@@ -172,7 +171,7 @@ mark_done STEP5_CLASSIFY
 fi
 
 # --- 6. GF per possibles vulnerabilitats ---
-if [[ "$STEP6_GF" != "done" ]]; then
+if [[ "$STEP6_GF" != "done" ]] && (( ${NITH_RESUME_AFTER:-0} < 6 )); then
 show_progress 6 "Aplicant patrons GF (possible vulnerabilitat)..."
 
 GF_TEMPLATES=(xss sqli lfi ssrf ssti rce idor redirect)
@@ -192,7 +191,7 @@ mark_done STEP6_GF
 fi
 
 # --- 7. Neteja de fitxers temporals ---
-if [[ "$STEP7_CLEAN" != "done" && "$CLEAN_TEMP_FILES" = true ]]; then
+if [[ "$STEP7_CLEAN" != "done" && "$CLEAN_TEMP_FILES" = true ]] && (( ${NITH_RESUME_AFTER:-0} == 0 )); then
     show_progress 7 "Netejant fitxers temporals..."
     rm -f "$BASE_DIR/endpoints_raw_${SAFE_DOMAIN}.txt"
     rm -f "$ENDPOINTS_CLEAN"

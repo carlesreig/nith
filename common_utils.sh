@@ -18,6 +18,13 @@ show_progress() {
     local total=${TOTAL_STEPS:-7}
     local percent=$((step * 100 / total))
     local timestamp=$(date +"%H:%M %d/%m")
+    if [[ -n ${NITH_STEP_FILE:-} ]]; then
+        printf '%s\n' "$step" > "${NITH_STEP_FILE}.tmp" &&
+            mv -f -- "${NITH_STEP_FILE}.tmp" "$NITH_STEP_FILE" || {
+                echo "[!] No s'ha pogut registrar el pas actual." >&2
+                exit 1
+            }
+    fi
     echo -e "\n${BLUE}[Pas ${step}/${total}]${NC} ${YELLOW}${msg}${NC} (${percent}%) ${timestamp}"
 }
 
@@ -66,7 +73,98 @@ print_elapsed_time() {
 run_recon_supervisor() {
     local script=$1 domain=$2 base_dir=$3
     local pid status key paused=false interactive=false last_update=$SECONDS
-    local file newest newest_time mtime size last start_time now processes
+    local file newest newest_time mtime size last start_time now processes chunk
+    local output_file= output_fd= step_file= panel_visible=false panel_rows=0
+    local resume_after=0 current_step= state_line= already_done=false
+    local -a activity_lines=()
+
+    clear_activity() {
+        if $panel_visible; then
+            printf '\r\033[%sA\033[J' "$panel_rows"
+            panel_visible=false
+        fi
+    }
+
+    draw_activity() {
+        local line rows columns
+        read -r rows columns < <(stty size </dev/tty 2>/dev/null) || true
+        [[ ${columns:-0} -gt 1 ]] || columns=80
+        [[ ${rows:-0} -gt 1 ]] || rows=24
+        # Disable wrapping so each status entry always occupies exactly one row.
+        printf '\033[?7l'
+        panel_rows=0
+        for line in "${activity_lines[@]}"; do
+            while [[ -n "$line" ]] && (( panel_rows < rows - 1 )); do
+                printf '%s\033[K\n' "${line:0:columns-1}"
+                line=${line:columns-1}
+                ((panel_rows += 1))
+            done
+        done
+        printf '\033[?7h'
+        panel_visible=true
+    }
+
+    flush_worker_output() {
+        local had_output=false
+        while IFS= read -r -N 4096 -u "$output_fd" chunk || [[ -n "$chunk" ]]; do
+            if ! $had_output; then
+                clear_activity
+                had_output=true
+            fi
+            printf '%s' "$chunk"
+        done
+        if $had_output && ((${#activity_lines[@]})); then
+            printf '\n'
+            draw_activity
+        fi
+    }
+
+    stop_worker() {
+        local attempts=0
+        kill -TERM -- "-$pid" 2>/dev/null
+        kill -CONT -- "-$pid" 2>/dev/null
+        while ps -eo pgid=,stat= | awk -v group="$pid" \
+            '$1 == group && $2 !~ /^Z/ { found=1 } END { exit !found }'; do
+            if (( attempts >= 30 )); then
+                kill -KILL -- "-$pid" 2>/dev/null
+                break
+            fi
+            sleep 0.1
+            ((attempts += 1))
+        done
+        wait "$pid" 2>/dev/null
+        attempts=0
+        while ps -eo pgid=,stat= | awk -v group="$pid" \
+            '$1 == group && $2 !~ /^Z/ { found=1 } END { exit !found }'; do
+            if (( attempts >= 30 )); then
+                echo "[!] No s'han pogut aturar tots els processos del pas." >&2
+                return 1
+            fi
+            sleep 0.1
+            ((attempts += 1))
+        done
+    }
+
+    cleanup_supervisor() {
+        stop_worker
+        if $interactive; then
+            flush_worker_output
+            clear_activity
+            exec {output_fd}<&-
+            rm -f -- "$output_file"
+            rm -f -- "$step_file" "${step_file}.tmp"
+        fi
+    }
+
+    start_worker() {
+        if $interactive; then
+            NITH_WORKER=1 NITH_DOMAIN="$domain" NITH_STEP_FILE="$step_file" \
+                NITH_RESUME_AFTER="$resume_after" setsid bash "$script" </dev/null >>"$output_file" 2>&1 &
+        else
+            NITH_WORKER=1 NITH_DOMAIN="$domain" setsid bash "$script" </dev/null &
+        fi
+        pid=$!
+    }
 
     if ! command -v setsid >/dev/null 2>&1; then
         echo "[!] Cal 'setsid' per supervisar el recon." >&2
@@ -75,14 +173,18 @@ run_recon_supervisor() {
 
     [[ -t 0 && -t 1 ]] && interactive=true
     if $interactive; then
-        echo "[Controls] [p]: pausar | [r]: reprendre | Ctrl+C: aturar"
+        echo "[Controls] [p]: pausar | [r]: reprendre | [s]: saltar pas | Ctrl+C: aturar"
     fi
 
     start_time=$(date +%s)
     echo "[Activitat] Iniciant el recon; s'informarà de l'estat cada 10 segons."
-    NITH_WORKER=1 NITH_DOMAIN="$domain" setsid bash "$script" </dev/null &
-    pid=$!
-    trap 'kill -CONT -- "-$pid" 2>/dev/null; kill -TERM -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null' EXIT
+    if $interactive; then
+        output_file=$(mktemp) || return 1
+        step_file=$(mktemp) || { rm -f -- "$output_file"; return 1; }
+        exec {output_fd}<"$output_file"
+    fi
+    start_worker
+    trap 'cleanup_supervisor' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
 
@@ -94,10 +196,15 @@ run_recon_supervisor() {
             sleep 1
         fi
 
+        if $interactive; then
+            flush_worker_output
+        fi
         case "$key" in
             p|P)
                 if ! $paused && kill -STOP -- "-$pid" 2>/dev/null; then
                     paused=true
+                    $interactive && clear_activity
+                    activity_lines=()
                     echo "[Pausa] Recon pausat. Prem r per reprendre."
                 fi
                 ;;
@@ -108,16 +215,52 @@ run_recon_supervisor() {
                     last_update=$SECONDS
                 fi
                 ;;
+            s|S)
+                if ! $paused; then
+                    kill -STOP -- "-$pid" 2>/dev/null || continue
+                fi
+                current_step=
+                IFS= read -r current_step < "$step_file" || true
+                if [[ ! "$current_step" =~ ^[1-7]$ ]] || (( current_step <= resume_after )); then
+                    echo "[Salt] Encara no hi ha cap pas actiu per saltar."
+                    if ! $paused; then kill -CONT -- "-$pid" 2>/dev/null; fi
+                    continue
+                fi
+                already_done=false
+                while IFS= read -r state_line; do
+                    if [[ "$state_line" == STEP"${current_step}"_*=done ]]; then
+                        already_done=true
+                        break
+                    fi
+                done < "$STATE_FILE"
+                echo "[Salt] Aturant les tasques del pas $current_step..."
+                if ! stop_worker; then
+                    exit 1
+                fi
+                flush_worker_output
+                clear_activity
+                activity_lines=()
+                resume_after=$current_step
+                paused=false
+                if $already_done; then
+                    echo "[Salt] El pas $current_step ja havia acabat."
+                else
+                    echo "[Salt] Pas $current_step saltat; queda pendent per a una altra execució."
+                fi
+                start_worker
+                last_update=$SECONDS
+                ;;
         esac
 
         if ! $paused && (( SECONDS - last_update >= 10 )); then
             processes=$(ps -eo pgid=,stat=,time=,comm= | awk -v group="$pid" \
                 '$1 == group && $2 !~ /^Z/ { printf "%s (%s, CPU %s) ", $4, $2, $3 }') || processes=
+            $interactive && clear_activity
+            activity_lines=()
             if [[ -n "$processes" ]]; then
-                printf '\n[Activitat] Processos: %s\n' "$processes"
+                activity_lines+=("[Activitat] Processos: $processes")
             else
-                echo
-                echo "[Activitat] No s'han pogut identificar processos actius del recon."
+                activity_lines+=("[Activitat] No s'han pogut identificar processos actius del recon.")
             fi
             newest= newest_time=0
             for file in "$base_dir"/*; do
@@ -134,17 +277,29 @@ run_recon_supervisor() {
                 now=$(date +%s)
                 (( now < newest_time )) && now=$newest_time
                 last=$(tail -n 1 -- "$newest" | LC_ALL=C tr -cd '\11\40-\176' | cut -c 1-200)
-                printf '[Activitat] %s | %s bytes | actualitzat %s (fa %s s)\n' "${newest##*/}" "$size" "${mtime%%.*}" "$((now - newest_time))"
-                [[ -n "$last" ]] && printf '[Última línia] %s\n' "$last"
+                activity_lines+=("[Activitat] ${newest##*/} | $size bytes | actualitzat ${mtime%%.*} (fa $((now - newest_time)) s)")
+                [[ -n "$last" ]] && activity_lines+=("[Última línia] $last")
             else
-                echo "[Activitat] Cap fitxer de resultats actualitzat durant aquesta execució."
+                activity_lines+=("[Activitat] Cap fitxer de resultats actualitzat durant aquesta execució.")
             fi
-            echo "[Activitat] Sense canvis al fitxer no implica bloqueig: algunes eines retenen la sortida."
+            activity_lines+=("[Activitat] Sense canvis al fitxer no implica bloqueig: algunes eines retenen la sortida.")
+            if $interactive; then
+                draw_activity
+            else
+                printf '\n%s\n' "${activity_lines[@]}"
+            fi
             last_update=$SECONDS
         fi
     done
     wait "$pid"
     status=$?
+    if $interactive; then
+        flush_worker_output
+        clear_activity
+        exec {output_fd}<&-
+        rm -f -- "$output_file"
+        rm -f -- "$step_file" "${step_file}.tmp"
+    fi
     trap - EXIT INT TERM HUP
     return "$status"
 }
